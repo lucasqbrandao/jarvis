@@ -5,6 +5,7 @@ pendente) e `_cond_ev` (o buffer de eventos). Emitir um evento com `_cc` na mão
 """
 from __future__ import annotations
 
+import copy
 import secrets
 import threading
 import time
@@ -37,14 +38,45 @@ class _CerebroMascarado:
     """Último ponto antes do modelo: nenhum segredo sai na conversa, venha de onde vier.
 
     O histórico guarda os blocos do modelo como vieram (inclusive os argumentos de ferramenta); se o modelo
-    repetir um segredo ali, ele não pode voltar à API no pedido seguinte.
+    repetir um segredo ali, ele não pode voltar à API no pedido seguinte. Só se mascara o que é texto,
+    argumento de ferramenta e resultado de ferramenta. Os blocos `thinking` e `redacted_thinking` (e qualquer
+    tipo desconhecido) voltam byte a byte: a API confere a `signature` e rejeita o pedido se ela mudar.
     """
 
     def __init__(self, cerebro):
         self._cerebro = cerebro
 
     def pensar(self, mensagens, *args, **kwargs):
-        return self._cerebro.pensar(mascarar_objeto(mensagens), *args, **kwargs)
+        return self._cerebro.pensar([_mascarar_mensagem(m) for m in mensagens], *args, **kwargs)
+
+
+def _mascarar_mensagem(mensagem: dict) -> dict:
+    conteudo = mensagem.get("content")
+    if isinstance(conteudo, str):
+        novo = mascarar(conteudo)
+    elif isinstance(conteudo, list):
+        novo = [_mascarar_bloco(b) for b in conteudo]
+    else:
+        novo = copy.deepcopy(conteudo)
+    return {**{k: copy.deepcopy(v) for k, v in mensagem.items() if k != "content"}, "content": novo}
+
+
+def _mascarar_bloco(bloco):
+    if not isinstance(bloco, dict):
+        return copy.deepcopy(bloco)
+    copia = copy.deepcopy(bloco)
+    tipo = bloco.get("type")
+    if tipo == "text" and isinstance(bloco.get("text"), str):
+        copia["text"] = mascarar(bloco["text"])
+    elif tipo == "tool_use" and "input" in bloco:
+        copia["input"] = mascarar_objeto(bloco["input"])
+    elif tipo == "tool_result" and "content" in bloco:
+        conteudo = bloco["content"]
+        if isinstance(conteudo, str):
+            copia["content"] = mascarar(conteudo)
+        elif isinstance(conteudo, list):
+            copia["content"] = [_mascarar_bloco(b) for b in conteudo]
+    return copia
 
 
 class _Pendencia:

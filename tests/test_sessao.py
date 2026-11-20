@@ -10,7 +10,7 @@ from jarvis.caminhos import Caminhos
 from jarvis.config import Config
 from jarvis.ferramentas import TABELA_V1
 from jarvis.montagem import ORIGEM_DA_SEMENTE, SEMENTE, montar_sessao
-from jarvis.sessao import Ocupado, Sessao
+from jarvis.sessao import Ocupado, Sessao, _CerebroMascarado
 from tests.falso import CerebroFalso, resposta_ferramenta, resposta_texto
 from tests.win_falso import WinFalso
 
@@ -548,6 +548,76 @@ class TestMemoria(BaseSessao):
         self.assertEqual(len(pedidos), 3)
         for pedido_ao_cerebro in pedidos:
             self.assertNotIn(CHAVE_FALSA, json.dumps(pedido_ao_cerebro, ensure_ascii=False))
+
+
+class MascaraSeletiva(unittest.TestCase):
+    """O embrulho mascara só o que é texto, argumento ou resultado; blocos de raciocínio voltam intactos."""
+
+    def _enviar(self, historico, ferramentas=None, sistema="sistema"):
+        falso = CerebroFalso([resposta_texto("ok")])
+        _CerebroMascarado(falso).pensar(
+            historico, ferramentas or [], sistema=sistema, modelo="m", max_tokens=10, esforco="low",
+            ao_texto=lambda t: None, parado=threading.Event())
+        return falso.pedidos[0]
+
+    def _historico(self):
+        chave = "sk-" + "ant-api03-" + "AbCdEfGhIjKlMnOpQrStUvWx"
+        return chave, [
+            {"role": "user", "content": "minha chave " + chave},
+            {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "", "signature": "AAA" + chave + "ZZZ"},
+                {"type": "redacted_thinking", "data": "BBB" + chave},
+                {"type": "text", "text": "veja " + chave},
+                {"type": "tool_use", "id": "tu_1", "name": "lembrar_fato",
+                 "input": {"valor": chave, "lista": [chave]}},
+                {"type": "coisa_nova", "x": chave},
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "tu_1", "content": "achei " + chave}]},
+        ]
+
+    def test_mascara_nao_toca_bloco_de_raciocinio(self):
+        chave, historico = self._historico()
+        blocos = self._enviar(historico)["mensagens"][1]["content"]
+        self.assertEqual(blocos[0], {"type": "thinking", "thinking": "", "signature": "AAA" + chave + "ZZZ"})
+        self.assertEqual(blocos[1], {"type": "redacted_thinking", "data": "BBB" + chave})
+
+    def test_mascara_texto_e_argumentos_de_ferramenta(self):
+        chave, historico = self._historico()
+        enviado = self._enviar(historico)["mensagens"]
+        self.assertNotIn(chave, enviado[0]["content"])
+        blocos = enviado[1]["content"]
+        self.assertNotIn(chave, blocos[2]["text"])
+        self.assertNotIn(chave, json.dumps(blocos[3]["input"]))
+        self.assertEqual((blocos[3]["id"], blocos[3]["name"]), ("tu_1", "lembrar_fato"))
+        resultado = enviado[2]["content"][0]
+        self.assertNotIn(chave, resultado["content"])
+        self.assertEqual(resultado["tool_use_id"], "tu_1")
+
+    def test_mascara_resultado_de_ferramenta_em_lista_de_blocos(self):
+        chave, _ = self._historico()
+        historico = [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu_1",
+                                                   "content": [{"type": "text", "text": "x " + chave}]}]}]
+        self.assertNotIn(chave, json.dumps(self._enviar(historico)["mensagens"]))
+
+    def test_mascara_nao_altera_o_historico_de_quem_chama(self):
+        chave, historico = self._historico()
+        copia = json.loads(json.dumps(historico))
+        self._enviar(historico)
+        self.assertEqual(historico, copia)
+        self.assertIn(chave, historico[0]["content"])
+        self.assertIn(chave, historico[1]["content"][3]["input"]["valor"])
+
+    def test_mascara_deixa_passar_bloco_desconhecido(self):
+        chave, historico = self._historico()
+        self.assertEqual(self._enviar(historico)["mensagens"][1]["content"][4], {"type": "coisa_nova", "x": chave})
+
+    def test_ferramentas_e_sistema_passam_como_estao(self):
+        chave, historico = self._historico()
+        ferramentas = [{"name": "abc", "description": "usa " + chave}]
+        pedido = self._enviar(historico, ferramentas, "sis " + chave)
+        self.assertEqual(pedido["ferramentas"], ferramentas)
+        self.assertEqual(pedido["sistema"], "sis " + chave)
 
 
 if __name__ == "__main__":

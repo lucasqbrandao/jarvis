@@ -1,0 +1,342 @@
+"""Sessão: a conversa de uma execução do Jarvis. Uma tarefa por vez, eventos para a tela e as confirmações.
+
+Três travas, nunca aninhadas na ordem contrária: `_trava_tarefa` (quem está rodando), `_cc` (a confirmação
+pendente) e `_cond_ev` (o buffer de eventos). Emitir um evento com `_cc` na mão é permitido; o inverso não.
+"""
+from __future__ import annotations
+
+import secrets
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from jarvis.ferramentas import montar
+from jarvis.laco import Evento, Laco
+from jarvis.mascara import mascarar, mascarar_objeto
+from jarvis.portao import MODO_OBSERVAR, MODO_SUPERVISIONADO, Decisao, Pedido, Portao
+
+LIMITE_TEXTO = 4000
+MAX_EVENTOS = 2000
+
+_TOQUE_S = 0.1                 # de quanto em quanto a confirmação olha prazo e parada
+_ESPERA_RESOLVER_S = 2.0       # quanto definir_modo/definir_simulacao esperam o pedido ser resolvido
+_ESPERA_PARAR_S = 1.0
+_ESPERA_THREAD_S = 5.0
+_GRACA_THREAD_S = 1.0          # a tarefa já avisou que acabou; só falta a thread sair
+_MODOS = (MODO_SUPERVISIONADO, MODO_OBSERVAR)
+
+
+class Ocupado(Exception):
+    """Já há uma tarefa em andamento."""
+
+
+class _CerebroMascarado:
+    """Último ponto antes do modelo: nenhum segredo sai na conversa, venha de onde vier.
+
+    O histórico guarda os blocos do modelo como vieram (inclusive os argumentos de ferramenta); se o modelo
+    repetir um segredo ali, ele não pode voltar à API no pedido seguinte.
+    """
+
+    def __init__(self, cerebro):
+        self._cerebro = cerebro
+
+    def pensar(self, mensagens, *args, **kwargs):
+        return self._cerebro.pensar(mascarar_objeto(mensagens), *args, **kwargs)
+
+
+class _Pendencia:
+    def __init__(self, pedido: Pedido, dados: dict):
+        self.pedido = pedido
+        self.dados = dados
+        self.resposta: Decisao | None = None
+        self.cancelada: str | None = None          # "recusada" ou "parada", posto por quem derrubou o pedido
+
+
+class Sessao:
+    portao: Portao
+    avisos: list[str]
+
+    def __init__(self, *, config, caminhos, cerebro, cerebro_resumo, memoria, gasto, auditoria, sempre,
+                 con, trava, win, perfil: Path, parado: threading.Event, estado_energia,
+                 nome_do_cerebro: str = "anthropic",
+                 relogio: Callable[[], float] = time.monotonic,
+                 agora: Callable[[], datetime] = datetime.now):
+        self._config = config
+        self._memoria = memoria
+        self._gasto = gasto
+        self._auditoria = auditoria
+        self._sempre = sempre
+        self._con = con
+        self._trava = trava
+        self._parado = parado
+        self._energia = estado_energia
+        self._nome_do_cerebro = nome_do_cerebro
+        self._relogio = relogio
+        self._agora = agora
+
+        self._cond_ev = threading.Condition()
+        self._eventos: deque[dict] = deque(maxlen=MAX_EVENTOS)
+        self._seq = 0
+        self._gasto_sessao = 0.0
+
+        self._cc = threading.Condition()
+        self._pendencia: _Pendencia | None = None
+
+        self._trava_tarefa = threading.Lock()
+        self._tarefa_em_curso: str | None = None
+        self._thread: threading.Thread | None = None
+        self._historico: list[dict] = []
+        self._encerrada = False
+        self._trava_sempre = threading.Lock()
+
+        self.portao = Portao(
+            auditoria=auditoria, sempre=sempre, parado=parado, confirmar=self._aguardar_confirmacao,
+            modo=config.modo, simulacao=config.simulacao, prazo_confirmacao_s=config.prazo_confirmacao_s,
+            limite_sempre_por_tarefa=config.limite_sempre_por_tarefa, relogio=relogio, mascarar=mascarar)
+        self.avisos = montar(self.portao, memoria=memoria, con=con, trava=trava, caminhos=caminhos,
+                             config=config, win=win, parado=parado, estado_energia=estado_energia,
+                             perfil=perfil)
+        self._laco = Laco(cerebro=_CerebroMascarado(cerebro),
+                          cerebro_resumo=None if cerebro_resumo is None else _CerebroMascarado(cerebro_resumo),
+                          portao=self.portao, gasto=gasto,
+                          memoria=memoria, config=config, parado=parado, emitir=self._emitir_do_laco,
+                          mascarar=mascarar, agora=agora, relogio=relogio)
+        self._sempre_visto = self._pares_sempre()
+
+    # ----- eventos -----
+
+    def _emitir(self, tipo: str, dados: dict) -> int:
+        with self._cond_ev:
+            self._seq += 1
+            self._eventos.append({"seq": self._seq, "tipo": tipo, "dados": dados})
+            if tipo == "custo":
+                try:
+                    self._gasto_sessao = round(self._gasto_sessao + float(dados.get("usd", 0.0)), 6)
+                except (TypeError, ValueError):
+                    pass
+            self._cond_ev.notify_all()
+            return self._seq
+
+    def _emitir_estado(self) -> None:
+        self._emitir("estado", self.estado())
+
+    def _emitir_do_laco(self, evento: Evento) -> None:
+        self._emitir(evento.tipo, evento.dados)
+        try:
+            if evento.tipo == "ferramenta_fim":
+                energia_agendada = evento.dados.get("nome") == "energia" and evento.dados.get("ok") is True
+                if self._sempre_mudou() or energia_agendada:
+                    self._emitir_estado()
+            elif evento.tipo == "tarefa_fim":
+                self._fim_da_tarefa(str(evento.dados.get("tarefa_id", "")))
+        except Exception:
+            pass                       # o laço não pode cair por causa de um evento de estado
+
+    def eventos(self, depois: int, espera_s: float = 25.0) -> dict:
+        fim = time.monotonic() + max(0.0, espera_s)           # relógio de verdade: é espera de rede, não de prazo
+        with self._cond_ev:
+            while self._seq <= depois:
+                resto = fim - time.monotonic()
+                if resto <= 0:
+                    break
+                self._cond_ev.wait(resto)
+            novos = [{"seq": e["seq"], "tipo": e["tipo"], "dados": e["dados"]}
+                     for e in self._eventos if e["seq"] > depois]
+            return {"eventos": novos, "seq": self._seq}
+
+    # ----- tarefa -----
+
+    def enviar(self, texto: str) -> str:
+        if not isinstance(texto, str):
+            raise ValueError("A mensagem precisa ser um texto.")
+        texto = texto.strip()
+        if not texto:
+            raise ValueError("A mensagem está vazia.")
+        if len(texto) > LIMITE_TEXTO:
+            raise ValueError(f"A mensagem passa de {LIMITE_TEXTO} caracteres.")
+        with self._trava_tarefa:
+            if self._tarefa_em_curso is not None:
+                raise Ocupado("Já há uma tarefa em andamento.")
+            anterior = self._thread
+        if anterior is not None and anterior.is_alive():
+            anterior.join(_GRACA_THREAD_S)
+            if anterior.is_alive():
+                raise Ocupado("A tarefa anterior ainda não terminou de parar.")
+        with self._trava_tarefa:
+            if self._tarefa_em_curso is not None:
+                raise Ocupado("Já há uma tarefa em andamento.")
+            tarefa_id = secrets.token_hex(6)
+            self._parado.clear()
+            self._tarefa_em_curso = tarefa_id
+            self._emitir("tarefa_inicio", {"tarefa_id": tarefa_id, "texto": mascarar(texto)})
+            self._thread = threading.Thread(target=self._correr, args=(tarefa_id, texto),
+                                            name="jarvis-tarefa", daemon=True)
+            self._thread.start()
+        return tarefa_id
+
+    def _correr(self, tarefa_id: str, texto: str) -> None:
+        try:
+            self._laco.rodar_tarefa(tarefa_id, texto, self._historico)
+        finally:
+            try:
+                self._fim_da_tarefa(tarefa_id)         # só age se o laço não chegou a avisar o fim
+            except Exception:
+                pass
+
+    def _fim_da_tarefa(self, tarefa_id: str) -> None:
+        with self._trava_tarefa:
+            if self._tarefa_em_curso != tarefa_id:
+                return
+            self._tarefa_em_curso = None
+        self._emitir_estado()
+
+    # ----- confirmação -----
+
+    def _aguardar_confirmacao(self, pedido: Pedido) -> Decisao:
+        """Chamada pelo portão, na thread da tarefa. Espera a pessoa, o prazo ou a parada."""
+        dados = {"id": pedido.id, "ferramenta": pedido.ferramenta, "risco": pedido.risco.value,
+                 "frase": pedido.frase, "permite_sempre": pedido.permite_sempre,
+                 "prazo_s": round(pedido.vence_em - self._relogio()), "simulacao": pedido.simulacao}
+        pendencia = _Pendencia(pedido, dados)
+        with self._cc:
+            self._pendencia = pendencia
+        self._emitir("confirmacao_pedida", dados)
+        with self._cc:
+            while True:
+                if pendencia.cancelada is not None:
+                    resultado = pendencia.cancelada
+                elif pendencia.resposta is not None:
+                    resultado = "aprovada" if pendencia.resposta.aprovado else "recusada"
+                elif self._parado.is_set():
+                    resultado = "parada"
+                elif self._relogio() > pedido.vence_em:
+                    resultado = "vencida"
+                else:
+                    self._cc.wait(_TOQUE_S)
+                    continue
+                break
+            self._emitir("confirmacao_resolvida", {"id": pedido.id, "resultado": resultado})
+            self._pendencia = None
+            self._cc.notify_all()
+        aprovado = resultado == "aprovada"
+        return Decisao(pedido.id, aprovado, bool(pendencia.resposta.sempre) if aprovado else False)
+
+    def confirmar(self, pedido_id: str, aprovado: bool, sempre: bool = False) -> bool:
+        with self._cc:
+            p = self._pendencia
+            if (p is None or p.pedido.id != pedido_id or p.resposta is not None or p.cancelada is not None
+                    or self._parado.is_set() or self._relogio() > p.pedido.vence_em):
+                return False
+            p.resposta = Decisao(pedido_id, bool(aprovado), bool(sempre))
+            self._cc.notify_all()
+            return True
+
+    def _derrubar_pendente(self, motivo: str, espera_s: float) -> None:
+        """Resolve a confirmação pendente (se houver) como `motivo` e espera o portão tomar nota."""
+        with self._cc:
+            p = self._pendencia
+            if p is None:
+                return
+            if p.cancelada is None:
+                p.cancelada = motivo
+            self._cc.notify_all()
+            fim = time.monotonic() + espera_s
+            while self._pendencia is p:
+                resto = fim - time.monotonic()
+                if resto <= 0:
+                    break
+                self._cc.wait(min(resto, _TOQUE_S))
+
+    # ----- controles -----
+
+    def parar(self) -> dict:
+        self._parado.set()
+        self._derrubar_pendente("parada", _ESPERA_PARAR_S)
+        try:
+            cancelou = bool(self._energia.cancelar())
+        except Exception:
+            cancelou = False
+        self._emitir_estado()
+        return {"parado": True, "reinicio_cancelado": cancelou}
+
+    def definir_simulacao(self, ligada: bool) -> None:
+        self._derrubar_pendente("recusada", _ESPERA_RESOLVER_S)
+        self.portao.simulacao = bool(ligada)
+        self._emitir_estado()
+
+    def definir_modo(self, modo: str) -> None:
+        if modo not in _MODOS:
+            raise ValueError(f"Modo desconhecido: {modo!r}. Use supervisionado ou observar.")
+        self._derrubar_pendente("recusada", _ESPERA_RESOLVER_S)
+        self.portao.modo = modo
+        self._emitir_estado()
+
+    def desfazer_sempre(self, ferramenta: str, alvo: str) -> bool:
+        desfeito = self._sempre.desfazer(ferramenta, alvo)
+        if desfeito:
+            self._sempre_mudou()
+            self._emitir_estado()
+        return desfeito
+
+    def _pares_sempre(self) -> list[dict]:
+        return [{"ferramenta": l["ferramenta"], "alvo": l["alvo"]} for l in self._sempre.listar()]
+
+    def _sempre_mudou(self) -> bool:
+        with self._trava_sempre:                    # a thread da tarefa e a da requisição podem chegar juntas
+            atual = self._pares_sempre()
+            if atual == self._sempre_visto:
+                return False
+            self._sempre_visto = atual
+            return True
+
+    # ----- leitura -----
+
+    def estado(self) -> dict:
+        with self._cond_ev:
+            seq, gasto_sessao = self._seq, self._gasto_sessao
+        with self._cc:
+            p = self._pendencia
+            pendente = None
+            if p is not None and p.cancelada is None and not self._parado.is_set():
+                pendente = dict(p.dados)
+        return {
+            "ocupado": self._tarefa_em_curso is not None,
+            "modo": self.portao.modo,
+            "simulacao": bool(self.portao.simulacao),
+            "cerebro": self._nome_do_cerebro,
+            "modelo": self._config.modelo,
+            "gasto_dia_usd": self._gasto.do_dia(),
+            "gasto_sessao_usd": gasto_sessao,
+            "teto_dia_usd": float(self._config.teto_dia_usd),
+            "teto_tarefa_usd": float(self._config.teto_tarefa_usd),
+            "sempre": self._pares_sempre(),
+            "pendente": pendente,
+            "desligamento_em_s": self._energia.segundos_restantes(),
+            "avisos": list(self.avisos),
+            "seq": seq,
+        }
+
+    def hoje(self) -> dict:
+        return {"acoes": self._auditoria.do_dia(self._agora().date())}
+
+    def memoria_visao(self) -> dict:
+        return {"fatos": self._memoria.fatos(), "contagens": self._memoria.contagens()}
+
+    # ----- fim -----
+
+    def encerrar(self) -> None:
+        if self._encerrada:
+            return
+        self._encerrada = True
+        try:
+            self.parar()
+        finally:
+            thread = self._thread
+            if thread is not None:
+                thread.join(_ESPERA_THREAD_S)
+            if thread is None or not thread.is_alive():
+                with self._trava:
+                    self._con.close()               # sem isso o Windows não deixa apagar nem mover o banco

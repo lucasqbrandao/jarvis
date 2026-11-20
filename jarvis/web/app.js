@@ -8,6 +8,39 @@
  *  - a espera por eventos é longa (o servidor segura o pedido) e, se a rede
  *    falhar, o recuo é crescente, de 1 a 10 s.
  */
+/* Decisões puras da página (sem tocar na página, para poderem ser testadas).
+ * Valores exatos do contrato com o servidor. */
+
+// Código de risco -> palavra mostrada: A amarelo, R vermelho, V verde.
+function palavraDoRisco(codigo) {
+  if (codigo === 'R') {
+    return 'vermelho';
+  }
+  if (codigo === 'V') {
+    return 'verde';
+  }
+  if (codigo === 'A') {
+    return 'amarelo';
+  }
+  return 'amarelo'; // código desconhecido: o cartão pede atenção igual
+}
+
+// (ok, resumo) de ferramenta_fim -> situação da linha de ferramenta.
+function situacaoDaFerramenta(ok, resumo) {
+  var texto = typeof resumo === 'string' ? resumo.trim() : '';
+  if (ok === true) {
+    return texto === 'simulado' ? 'simulado' : 'ok';
+  }
+  if (texto === 'a pessoa não confirmou' || texto === 'confirmação vencida' ||
+      texto.indexOf('modo observar') === 0) {
+    return 'recusado';
+  }
+  if (texto.indexOf('parado pela pessoa') !== -1) {
+    return 'parado';
+  }
+  return 'erro';
+}
+
 (function () {
   'use strict';
 
@@ -169,9 +202,6 @@
   var cartaoAberto = null;      // {id, permiteSempre, prazoFim, seqAbertura, ferramenta, simulacao}
   var desligamentoFim = null;   // milissegundos (Date.now) em que o computador age
   var linhasFerramenta = {};    // id da chamada -> elementos da linha
-  var pedidosPorId = {};        // id da confirmação -> {ferramenta, simulacao}
-  var ferramentasSimuladas = {};
-  var ferramentasRecusadas = {};
   var falaAtual = null;         // {no} onde texto_delta é acrescentado
   var ultimaFala = null;        // elemento da última fala do Jarvis (para o custo)
   var enviando = false;
@@ -291,7 +321,7 @@
   // Linhas de ferramenta
   // ---------------------------------------------------------------------
 
-  var SITUACOES = ['rodando', 'ok', 'simulado', 'recusado', 'erro'];
+  var SITUACOES = ['rodando', 'ok', 'simulado', 'recusado', 'parado', 'erro'];
 
   function definirSituacao(linha, situacao) {
     SITUACOES.forEach(function (nome) {
@@ -327,18 +357,7 @@
     mudar(function () {
       linha.texto.textContent = frase || dados.nome || '';
       linha.detalhe.textContent = resumo && resumo !== frase ? resumo : '';
-      var situacao;
-      if (ferramentasRecusadas[dados.nome] || (!dados.ok && /recus|negad|expir/i.test(resumo))) {
-        situacao = 'recusado';
-      } else if (!dados.ok) {
-        situacao = 'erro';
-      } else if (ferramentasSimuladas[dados.nome] || /simula/i.test(resumo)) {
-        situacao = 'simulado';
-      } else {
-        situacao = 'ok';
-      }
-      delete ferramentasRecusadas[dados.nome];
-      delete ferramentasSimuladas[dados.nome];
+      var situacao = situacaoDaFerramenta(dados.ok, dados.resumo);
       definirSituacao(linha, situacao);
     });
   }
@@ -351,8 +370,8 @@
     if (!pedido || pedido.id === undefined || pedido.id === null) {
       return;
     }
-    var risco = String(pedido.risco || '').toLowerCase();
-    var vermelho = risco === 'vermelho';
+    var palavra = palavraDoRisco(pedido.risco);
+    var vermelho = palavra === 'vermelho';
     cartaoAberto = {
       id: pedido.id,
       permiteSempre: !!pedido.permite_sempre,
@@ -362,7 +381,7 @@
     };
     elConfirmacao.classList.remove('risco-amarelo', 'risco-vermelho');
     elConfirmacao.classList.add(vermelho ? 'risco-vermelho' : 'risco-amarelo');
-    cartao.risco.textContent = risco ? risco.toUpperCase() : 'AMARELO';
+    cartao.risco.textContent = palavra.toUpperCase();
     cartao.simulacao.hidden = !pedido.simulacao;
     cartao.frase.textContent = pedido.frase || pedido.ferramenta || '';
     cartao.sempre.checked = false;
@@ -371,10 +390,6 @@
     cartao.recusar.disabled = false;
     elConfirmacao.hidden = false;
     atualizarPrazo();
-    pedidosPorId[pedido.id] = { ferramenta: pedido.ferramenta, simulacao: !!pedido.simulacao };
-    if (pedido.simulacao && pedido.ferramenta) {
-      ferramentasSimuladas[pedido.ferramenta] = true;
-    }
     cartao.recusar.focus();
     if (pertoDoFim()) {
       rolarAoFim();
@@ -601,10 +616,11 @@
       abrirCartao(dados, seq);
     },
     confirmacao_resolvida: function (dados) {
-      var pedido = pedidosPorId[dados.id];
-      var resultado = String(dados.resultado || '');
-      if (pedido && pedido.ferramenta && /recus|negad|expir|cancel/i.test(resultado)) {
-        ferramentasRecusadas[pedido.ferramenta] = true;
+      // resultado: 'aprovada', 'recusada', 'vencida' ou 'parada'. O cartão
+      // fecha em todos; só a que venceu merece um aviso, porque a pessoa não
+      // decidiu nada.
+      if (dados.resultado === 'vencida') {
+        linhaUnica('aviso', 'A confirmação venceu. A ação não foi feita.');
       }
       if (cartaoAberto && cartaoAberto.id === dados.id) {
         fecharCartao();
@@ -831,7 +847,7 @@
         item.appendChild(topo);
         var partes = [];
         if (acao.fase) { partes.push(String(acao.fase)); }
-        if (acao.risco) { partes.push('risco ' + String(acao.risco)); }
+        if (acao.risco) { partes.push('risco ' + palavraDoRisco(acao.risco)); }
         if (acao.resultado) { partes.push('resultado: ' + String(acao.resultado)); }
         if (acao.decisao) { partes.push('decisão: ' + String(acao.decisao)); }
         if (acao.motivo) { partes.push('motivo: ' + String(acao.motivo)); }

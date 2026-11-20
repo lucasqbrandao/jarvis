@@ -1,6 +1,9 @@
 """Testes da página (Task 15): leem os arquivos estáticos, sem navegador."""
 
+import json
 import re
+import shutil
+import subprocess
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
@@ -199,6 +202,59 @@ class TestPagina(unittest.TestCase):
     def test_botao_parar_nao_rola_para_fora(self):
         css = ler("app.css")
         self.assertRegex(css, r"position:\s*(sticky|fixed)")
+
+    # --- valores exatos do contrato ----------------------------------------
+
+    def test_valores_exatos_do_contrato(self):
+        js = ler("app.js")
+        for texto in ("'R'", "'A'", "'V'", "aprovada", "recusada", "vencida",
+                      "parada", "simulado", "a pessoa não confirmou",
+                      "confirmação vencida", "modo observar",
+                      "parado pela pessoa"):
+            self.assertIn(texto, js, texto)
+        # "cancel" sozinho aparece em "Reinício cancelado."; o que sai é o
+        # casamento por trecho de palavra.
+        for chute in ("negad", "expir", "|cancel", "cancel|", "recus|",
+                      "risco === 'vermelho'", "pedido.risco || ''"):
+            self.assertNotIn(chute, js, chute)
+        self.assertNotIn("ferramentasRecusadas", js)
+        self.assertNotIn("ferramentasSimuladas", js)
+
+    def test_funcoes_puras_no_escopo_do_script(self):
+        js = ler("app.js")
+        self.assertRegex(js, r"(?m)^function palavraDoRisco\(")
+        self.assertRegex(js, r"(?m)^function situacaoDaFerramenta\(")
+
+    @unittest.skipUnless(shutil.which("node"), "node não está no PATH")
+    def test_funcoes_puras_sob_node(self):
+        js = ler("app.js")
+        trechos = []
+        for nome in ("palavraDoRisco", "situacaoDaFerramenta"):
+            achado = re.search(r"(?ms)^function %s\(.*?^\}" % nome, js)
+            self.assertIsNotNone(achado, nome)
+            trechos.append(achado.group(0))
+        programa = "\n".join(trechos) + """
+const risco = {A: palavraDoRisco('A'), R: palavraDoRisco('R'),
+               V: palavraDoRisco('V')};
+const casos = [
+  [true, 'simulado'], [true, 'ok'], [true, 'qualquer coisa'],
+  [false, 'a pessoa não confirmou'], [false, 'confirmação vencida'],
+  [false, 'modo observar: só leitura'], [false, 'parado pela pessoa'],
+  [false, 'tarefa parado pela pessoa agora'], [false, 'simulado'],
+  [false, 'falhou'], [false, ''], [true, 'modo observar'],
+];
+console.log(JSON.stringify({risco: risco,
+  situacoes: casos.map(c => situacaoDaFerramenta(c[0], c[1]))}));
+"""
+        saida = subprocess.run([shutil.which("node"), "-e", programa],
+                               capture_output=True, text=True, shell=False,
+                               check=True, encoding="utf-8").stdout
+        dados = json.loads(saida)
+        self.assertEqual(dados["risco"],
+                         {"A": "amarelo", "R": "vermelho", "V": "verde"})
+        self.assertEqual(dados["situacoes"], [
+            "simulado", "ok", "ok", "recusado", "recusado", "recusado",
+            "parado", "parado", "erro", "erro", "erro", "ok"])
 
 
 if __name__ == "__main__":

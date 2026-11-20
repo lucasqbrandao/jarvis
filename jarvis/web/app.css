@@ -565,6 +565,11 @@ button {
   background: var(--amarelo-fundo);
 }
 
+.situacao-parado {
+  color: var(--amarelo-texto);
+  background: var(--amarelo-fundo);
+}
+
 .situacao-erro {
   color: var(--vermelho-texto);
   background: var(--vermelho-fundo);

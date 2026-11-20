@@ -1,0 +1,19 @@
+{
+  "modelo": "claude-opus-5-5",
+  "modelo_resumo": "claude-haiku-5-5",
+  "esforco": "medium",
+  "max_tokens": 8192,
+  "teto_dia_usd": 3.0,
+  "teto_tarefa_usd": 0.5,
+  "modo": "supervisionado",
+  "simulacao": false,
+  "pastas_liberadas": [],
+  "apps": {},
+  "prazo_confirmacao_s": 120,
+  "limite_sempre_por_tarefa": 5,
+  "max_pedidos_por_tarefa": 8,
+  "prazo_tarefa_s": 300,
+  "virar_pagina_bytes": 40000,
+  "max_fatos_no_contexto": 40,
+  "porta": 0
+}

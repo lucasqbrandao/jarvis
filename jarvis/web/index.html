@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Jarvis</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+
+<noscript>
+  <p class="faixa faixa-perigo">Esta página precisa de JavaScript para funcionar.</p>
+</noscript>
+
+<section id="sem-acesso" class="sem-acesso" role="alert" hidden>
+  <h1>Jarvis</h1>
+  <p>Abra o Jarvis pelo comando de iniciar: esta página precisa do código de acesso que ele gera.</p>
+</section>
+
+<div id="app" class="app">
+
+  <header class="topo">
+    <div class="topo-linha">
+      <h1 class="marca">Jarvis</h1>
+      <p class="custos">
+        <span id="custo-dia">Hoje: —</span>
+        <span id="custo-sessao">Sessão: —</span>
+      </p>
+    </div>
+    <div id="faixa-conexao" class="faixa faixa-perigo" role="alert" hidden></div>
+    <div id="faixa-desligamento" class="faixa faixa-perigo" role="alert" hidden>
+      <span>O computador vai reiniciar ou desligar. Aperte Parar para cancelar.</span>
+      <span id="desligamento-contagem" class="numero"></span>
+    </div>
+    <div id="faixa-simulacao" class="faixa faixa-simulacao" role="status" hidden>MODO SIMULAÇÃO — nada acontece de verdade</div>
+    <div id="faixa-cerebro" class="faixa faixa-teste" role="status" hidden>CÉREBRO DE TESTE — as respostas não vêm do modelo de verdade</div>
+  </header>
+
+  <main class="principal">
+
+    <ul id="avisos" class="avisos" aria-label="Avisos do Jarvis" hidden></ul>
+
+    <div class="barra" role="group" aria-label="Painéis e controles">
+      <div class="barra-botoes">
+        <button type="button" id="abrir-hoje" class="botao-sutil" aria-expanded="false" aria-controls="painel-hoje">O que você fez hoje?</button>
+        <button type="button" id="abrir-memoria" class="botao-sutil" aria-expanded="false" aria-controls="painel-memoria">Memória</button>
+        <button type="button" id="abrir-sempre" class="botao-sutil" aria-expanded="false" aria-controls="painel-sempre">Sempre permitido</button>
+      </div>
+      <div class="barra-controles">
+        <label class="interruptor" for="alterna-simulacao">
+          <input type="checkbox" id="alterna-simulacao" role="switch">
+          <span>Simulação</span>
+        </label>
+        <label class="seletor" for="seletor-modo">
+          <span>Modo</span>
+          <select id="seletor-modo">
+            <option value="supervisionado">Supervisionado</option>
+            <option value="observar">Observar</option>
+          </select>
+        </label>
+        <span id="modelo" class="modelo"></span>
+      </div>
+    </div>
+
+    <section id="painel-hoje" class="painel" aria-labelledby="titulo-hoje" hidden>
+      <div class="painel-topo">
+        <h2 id="titulo-hoje">O que você fez hoje?</h2>
+        <button type="button" class="botao-sutil" data-fechar="hoje">Fechar</button>
+      </div>
+      <p id="hoje-estado" class="painel-estado" role="status"></p>
+      <ul id="hoje-lista" class="lista-painel"></ul>
+    </section>
+
+    <section id="painel-memoria" class="painel" aria-labelledby="titulo-memoria" hidden>
+      <div class="painel-topo">
+        <h2 id="titulo-memoria">Memória</h2>
+        <button type="button" class="botao-sutil" data-fechar="memoria">Fechar</button>
+      </div>
+      <p id="memoria-estado" class="painel-estado" role="status"></p>
+      <p id="memoria-contagens" class="painel-estado numero"></p>
+      <ul id="memoria-lista" class="lista-painel"></ul>
+    </section>
+
+    <section id="painel-sempre" class="painel" aria-labelledby="titulo-sempre" hidden>
+      <div class="painel-topo">
+        <h2 id="titulo-sempre">Sempre permitido</h2>
+        <button type="button" class="botao-sutil" data-fechar="sempre">Fechar</button>
+      </div>
+      <p id="sempre-vazio" class="painel-estado">Nenhuma permissão “sempre” ativa.</p>
+      <ul id="lista-sempre" class="lista-painel"></ul>
+    </section>
+
+    <div id="conversa" class="conversa" role="log" aria-live="polite" aria-label="Conversa com o Jarvis">
+      <p id="conversa-vazia" class="vazio">Escreva abaixo o que você precisa. Cada ferramenta que o Jarvis usar aparece aqui, uma linha por vez.</p>
+    </div>
+
+  </main>
+
+  <footer class="rodape">
+
+    <section id="confirmacao" class="confirmacao" role="group" aria-labelledby="confirmacao-titulo" hidden>
+      <div class="confirmacao-topo">
+        <h2 id="confirmacao-titulo">Confirmar esta ação?</h2>
+        <span id="confirmacao-risco" class="etiqueta"></span>
+        <span id="confirmacao-simulacao" class="etiqueta etiqueta-simulacao" hidden>SIMULAÇÃO</span>
+      </div>
+      <p id="confirmacao-frase" class="confirmacao-frase"></p>
+      <p id="confirmacao-prazo" class="confirmacao-prazo numero"></p>
+      <label id="confirmacao-sempre-rotulo" class="caixa" for="confirmacao-sempre" hidden>
+        <input type="checkbox" id="confirmacao-sempre">
+        <span>sempre para este alvo</span>
+      </label>
+      <div class="confirmacao-botoes">
+        <button type="button" id="recusar" class="botao botao-recusar">Recusar</button>
+        <button type="button" id="confirmar" class="botao botao-confirmar">Confirmar</button>
+      </div>
+    </section>
+
+    <form id="formulario" class="formulario" autocomplete="off">
+      <label for="entrada" class="so-leitor">Mensagem para o Jarvis</label>
+      <textarea id="entrada" name="entrada" rows="2" maxlength="8000" placeholder="O que você precisa?" enterkeyhint="send"></textarea>
+      <p id="situacao" class="situacao-linha" role="status"></p>
+      <div class="formulario-botoes">
+        <button type="button" id="parar" class="botao botao-parar" aria-keyshortcuts="Escape" title="Parar tudo agora (Esc)">Parar <span class="atalho" aria-hidden="true">Esc</span></button>
+        <button type="submit" id="enviar" class="botao botao-enviar">Enviar</button>
+      </div>
+    </form>
+
+  </footer>
+</div>
+
+</body>
+</html>

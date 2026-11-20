@@ -12,9 +12,9 @@ from jarvis.memoria import ChaveJaExiste, ChaveNaoExiste, Memoria
 from jarvis.tipos import Ferramenta, Risco
 
 _ORIGEM = "conversa"
-_ALVO_EXPORTAR = "qualquer"
 _MIN_TERMO = 2
 _AMOSTRA_NA_FRASE = 3
+_ABREVIAR_GUARDADO = 120
 
 _VAZIO = {"type": "object", "properties": {}, "additionalProperties": False}
 _CHAVE = {"type": "string", "minLength": 1, "maxLength": 80,
@@ -61,6 +61,11 @@ def _normalizar(texto: str) -> str:
 def _termos(consulta: str) -> list[str]:
     limpo = "".join(c if (c.isalnum() or c.isspace()) else " " for c in _normalizar(consulta))
     return [t for t in limpo.split() if len(t) >= _MIN_TERMO]
+
+
+def _abreviar(valor: str) -> str:
+    """O valor já guardado, na frase do cartão: até 120 caracteres, com "…" quando corta."""
+    return valor if len(valor) <= _ABREVIAR_GUARDADO else valor[:_ABREVIAR_GUARDADO] + "…"
 
 
 def _data_br(texto: str) -> str:
@@ -114,7 +119,7 @@ def criar(memoria: Memoria, con, trava, caminhos: Caminhos) -> list[Ferramenta]:
         atual = memoria.fato(a["chave"])
         if atual is None:
             return f"Corrigir na memória: {a['chave']} (não existe hoje)"
-        return f'Corrigir na memória: {a["chave"]} — de "{atual["valor"]}" para "{a["valor"]}"'
+        return f'Corrigir na memória: {a["chave"]} — de "{_abreviar(atual["valor"])}" para "{a["valor"]}"'
 
     # ----- exportar -----
 
@@ -153,9 +158,11 @@ def criar(memoria: Memoria, con, trava, caminhos: Caminhos) -> list[Ferramenta]:
         tipo = alvo["tipo"]
         if tipo == "fato":
             f = p["fatos"][0]
-            frase = f'{inicio}o fato {f["chave"]} = "{f["valor"]}"'
+            frase = f'{inicio}o fato {f["chave"]} = "{_abreviar(f["valor"])}"'
             if p["falas"]:
                 frase += f" e {p['falas']} falas que citam esse valor"
+            if p["resumos"]:
+                frase += f" e {p['resumos']} resumos"
             return frase
         if tipo == "fala":
             fala = p["amostra"][0]
@@ -220,7 +227,7 @@ def criar(memoria: Memoria, con, trava, caminhos: Caminhos) -> list[Ferramenta]:
             executar=exportar,
             frase=lambda _a: ("Exportar a memória para dados/exportacoes e copiar o banco, a "
                               "configuração e o log de auditoria para copias/, dentro do projeto"),
-            alvo=lambda _a: _ALVO_EXPORTAR,
+            alvo=None,                # sem «sempre»: cada exportação é uma cópia nova de tudo
             prazo_s=60.0,
         ),
         Ferramenta(

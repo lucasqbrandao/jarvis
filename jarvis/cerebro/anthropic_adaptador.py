@@ -26,14 +26,14 @@ from jarvis.tipos import ErroCerebro, Resposta
 URL_FIXA = "https://api.anthropic.com"
 VERSAO_DO_PACOTE = "2.8.0"
 
-# Além de todo nome que começa com ANTHROPIC_ (sem diferenciar maiúsculas). O proxy configurado
+# Além de todo nome que começa com ANTHROPIC_ ou OTEL_ (sem diferenciar maiúsculas). O proxy configurado
 # no Windows não é variável de ambiente e continua valendo.
 VARIAVEIS_RETIRADAS: tuple[str, ...] = (
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
 )
 
-_PREFIXO_RETIRADO = "ANTHROPIC_"
+_PREFIXOS_RETIRADOS = ("ANTHROPIC_", "OTEL_")      # OTEL_*: o OpenTelemetry mandaria dados a outro destino
 _trava_ambiente = threading.RLock()
 
 _MENSAGENS = {
@@ -48,7 +48,7 @@ _MENSAGENS = {
 
 def _deve_retirar(nome: str) -> bool:
     maiusculo = nome.upper()
-    return maiusculo.startswith(_PREFIXO_RETIRADO) or maiusculo in VARIAVEIS_RETIRADAS
+    return maiusculo.startswith(_PREFIXOS_RETIRADOS) or maiusculo in VARIAVEIS_RETIRADAS
 
 
 @contextlib.contextmanager
@@ -147,8 +147,17 @@ class CerebroAnthropic:
                 except ImportError:
                     raise ErroCerebro("pacote_ausente", "O pacote da Anthropic não está instalado.",
                                       tentar_de_novo=False, enviado=False) from None
-                self._cliente = anthropic.Anthropic(api_key=self._chave, base_url=URL_FIXA,
-                                                    max_retries=0, timeout=self._prazo_s)
+                falhou = False
+                try:
+                    # open_telemetry=False desliga os spans do cliente (_client.py:178-180).
+                    self._cliente = anthropic.Anthropic(api_key=self._chave, base_url=URL_FIXA, max_retries=0,
+                                                        timeout=self._prazo_s, open_telemetry=False)
+                except Exception:
+                    falhou = True
+                if falhou:
+                    # Levantado fora do `except`: a exceção do SDK não fica pendurada em __context__.
+                    raise ErroCerebro("pedido_invalido", "Não consegui preparar o cliente da Anthropic.",
+                                      tentar_de_novo=False, enviado=False)
                 self._anthropic = anthropic
         return self._cliente, self._anthropic
 

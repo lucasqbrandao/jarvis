@@ -34,7 +34,7 @@ class Config:
     limite_sempre_por_tarefa: int = 5
     max_pedidos_por_tarefa: int = 8
     prazo_tarefa_s: int = 300
-    virar_pagina_bytes: int = 40000
+    virar_pagina_bytes: int = 16000
     max_fatos_no_contexto: int = 40
     porta: int = 0
 
@@ -64,7 +64,7 @@ def carregar(caminho: Path) -> Config:
     if not caminho.exists():
         return Config()
     try:
-        bruto = json.loads(caminho.read_text(encoding="utf-8"))
+        bruto = json.loads(caminho.read_text(encoding="utf-8-sig"))
     except (ValueError, OSError) as e:
         raise ConfigInvalida(f"não foi possível ler a configuração: {e}") from e
     if not isinstance(bruto, dict):
@@ -118,7 +118,7 @@ def carregar(caminho: Path) -> Config:
         if not isinstance(apps, dict):
             raise ConfigInvalida("apps deve ser um objeto")
         for chave, app in apps.items():
-            if not _CHAVE_APP.match(chave):
+            if not _CHAVE_APP.fullmatch(chave):
                 raise ConfigInvalida(f"nome de app inválido: {chave}")
             if (not isinstance(app, dict) or set(app) != {"nome", "caminho"}
                     or not isinstance(app["nome"], str) or not isinstance(app["caminho"], str)):

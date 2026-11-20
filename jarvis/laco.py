@@ -24,6 +24,7 @@ _LIMITE_RESULTADO = 6000
 _CHAVES_SO_DO_LACO = ("frase", "virar_pagina", "aviso")
 
 _AVISO_SEM_RESUMO = "A conversa ficou longa; comecei uma página nova sem resumo."
+_AVISO_SEM_RESPOSTA = "O modelo não respondeu nada desta vez."
 _AVISO_ESQUECI = ("Esqueci o que o senhor pediu e comecei uma página nova, "
                   "para o assunto não voltar nesta conversa.")
 _ERRO_RECUSA = "O modelo recusou este pedido. Nada foi executado."
@@ -34,6 +35,7 @@ _NAO_EXECUTADO_PARADO = "não executado: parado pela pessoa"
 _NAO_EXECUTADO_ERRO = "não executado: erro interno"
 
 _TEXTO_CORTADO = "(resposta cortada por tamanho)"
+_TEXTO_SEM_RESPOSTA = "(sem resposta)"
 _TEXTO_INTERROMPIDA = "(resposta interrompida)"
 _TEXTO_TAREFA_INTERROMPIDA = "(tarefa interrompida)"
 
@@ -208,7 +210,7 @@ class Laco:
             try:
                 reserva = self._gasto.reservar(tarefa_id, reserva_usd)
             except TetoAtingido as teto:
-                self._evento("erro", {"texto": self._texto_do_teto(teto)})
+                self._evento("erro", {"texto": self._texto_do_teto(teto, reserva_usd)})
                 return False
             try:
                 resposta = self._cerebro.pensar(
@@ -252,18 +254,26 @@ class Laco:
         except ValueError:
             pass
 
-    def _texto_do_teto(self, teto: TetoAtingido) -> str:
+    def _texto_do_teto(self, teto: TetoAtingido, reserva_usd: float) -> str:
         if teto.qual == "dia":
-            return (f"Parei: o teto de gasto do dia (US$ {_usd(teto.teto)}) foi atingido. "
-                    f"Gasto de hoje: US$ {_usd(teto.gasto)}.")
-        return (f"Parei: o teto de gasto da tarefa (US$ {_usd(teto.teto)}) foi atingido. "
-                f"Gasto da tarefa: US$ {_usd(teto.gasto)}.")
+            return (f"Parei: a reserva do próximo pedido (US$ {_usd(reserva_usd)}) não cabe no teto de gasto "
+                    f"do dia (US$ {_usd(teto.teto)}). Gasto de hoje até aqui: US$ {_usd(teto.gasto)}.")
+        return (f"Parei: a reserva do próximo pedido (US$ {_usd(reserva_usd)}) não cabe no teto de gasto "
+                f"da tarefa (US$ {_usd(teto.teto)}). Gasto da tarefa até aqui: US$ {_usd(teto.gasto)}.")
 
     def _tratar_resposta(self, tarefa_id: str, estado: _Estado, resposta) -> bool:
         historico = estado.historico
         motivo = resposta.motivo_parada
         if motivo in ("end_turn", "stop_sequence"):
-            self._memoria.registrar_fala("assistente", self._mascarar(resposta.texto))
+            tem_ferramenta = any(isinstance(b, dict) and b.get("type") == "tool_use" for b in resposta.blocos or [])
+            if not (resposta.texto or "").strip() and not tem_ferramenta:
+                # Mensagem do assistente sem conteúdo invalida todo pedido seguinte na API.
+                historico[-1] = _mensagem_assistente(_TEXTO_SEM_RESPOSTA)
+                self._evento("aviso", {"texto": _AVISO_SEM_RESPOSTA})
+                return False
+            if not estado.virar_pagina:
+                # Depois de um esquecer, a resposta final pode citar o que foi apagado: não volta à memória.
+                self._memoria.registrar_fala("assistente", self._mascarar(resposta.texto))
             self._evento("texto_fim", {"texto": resposta.texto})
             return False
         if motivo == "refusal":

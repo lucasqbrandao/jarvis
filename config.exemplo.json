@@ -13,7 +13,7 @@
   "limite_sempre_por_tarefa": 5,
   "max_pedidos_por_tarefa": 8,
   "prazo_tarefa_s": 300,
-  "virar_pagina_bytes": 40000,
+  "virar_pagina_bytes": 16000,
   "max_fatos_no_contexto": 40,
   "porta": 0
 }

@@ -182,10 +182,10 @@ class _Manipulador(BaseHTTPRequestHandler):
     # ----- métodos -----
 
     def do_GET(self):
-        self._atender("GET")
+        self._atender_sem_vazar("GET")
 
     def do_POST(self):
-        self._atender("POST")
+        self._atender_sem_vazar("POST")
 
     def do_OPTIONS(self):
         self._erro(405)
@@ -193,6 +193,17 @@ class _Manipulador(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS
 
     # ----- despacho -----
+
+    def _atender_sem_vazar(self, metodo: str) -> None:
+        """Erro inesperado fora das rotas também vira 500 em JSON, sem o motivo e sem nada no stderr."""
+        try:
+            self._atender(metodo)
+        except Exception:
+            self.close_connection = True
+            try:
+                self._erro(500)
+            except Exception:
+                pass
 
     def _atender(self, metodo: str) -> None:
         if metodo == "GET":

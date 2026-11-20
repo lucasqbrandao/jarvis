@@ -175,6 +175,22 @@ class TestConferir(unittest.TestCase):
     def test_excecao_e_value_error(self):
         self.assertTrue(issubclass(EsquemaNaoSuportado, ValueError))
 
+    def test_valor_numerico_de_palavra_chave_precisa_ser_numero(self):
+        casos = [("string", "maxLength", "30"), ("string", "minLength", True), ("integer", "minimum", "1"),
+                 ("number", "maximum", None), ("array", "maxItems", False), ("array", "minItems", [1])]
+        for tipo, palavra, valor in casos:
+            with self.subTest(palavra=palavra, valor=valor):
+                esquema = {"type": "object", "properties": {"a": {"type": tipo, palavra: valor}},
+                           "additionalProperties": False}
+                with self.assertRaises(EsquemaNaoSuportado):
+                    conferir_esquema(esquema)
+
+    def test_valor_numerico_de_palavra_chave_que_e_numero_passa(self):
+        conferir_esquema({"type": "object", "additionalProperties": False, "properties": {
+            "a": {"type": "string", "minLength": 0, "maxLength": 30},
+            "n": {"type": "number", "minimum": 0.5, "maximum": 10},
+            "l": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "integer"}}}})
+
 
 if __name__ == "__main__":
     unittest.main()

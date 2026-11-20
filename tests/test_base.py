@@ -59,6 +59,23 @@ class TestConfig(BaseTestCase):
         c = carregar(self.json_em({"max_tokens": 4096}))
         self.assertEqual(c.max_tokens, 4096)
 
+    def test_virar_pagina_padrao_e_16000(self):
+        self.assertEqual(Config().virar_pagina_bytes, 16000)
+        exemplo = json.loads((RAIZ / "config.exemplo.json").read_text(encoding="utf-8"))
+        self.assertEqual(exemplo["virar_pagina_bytes"], 16000)
+        self.assertEqual(carregar(self.json_em({"virar_pagina_bytes": 8000})).virar_pagina_bytes, 8000)
+        with self.assertRaises(ConfigInvalida):
+            carregar(self.json_em({"virar_pagina_bytes": 7999}))
+
+    def test_config_com_bom_carrega(self):
+        p = self.tmp / "bom.json"
+        p.write_bytes(b"\xef\xbb\xbf" + json.dumps({"max_tokens": 4096}).encode("utf-8"))
+        self.assertEqual(carregar(p).max_tokens, 4096)
+
+    def test_nome_de_app_com_quebra_de_linha_no_fim_e_recusado(self):
+        with self.assertRaises(ConfigInvalida):
+            carregar(self.json_em({"apps": {"nav\n": {"nome": "Navegador", "caminho": "C:\\x\\n.exe"}}}))
+
     def test_config_chave_desconhecida_e_recusada(self):
         with self.assertRaises(ConfigInvalida):
             carregar(self.json_em({"modelo": "claude-opus-5-5", "coisa": 1}))
@@ -163,6 +180,14 @@ class TestTexto(unittest.TestCase):
         self.assertEqual(limpar_texto("a\x00b\nc\u202ed\u2066e\x7ff"), "a b c d e f")
         self.assertEqual(limpar_texto("<b>ação</b>"), "<b>ação</b>")
         self.assertEqual(limpar_texto("abcdef", 3), "abc")
+
+    def test_limpar_texto_troca_separador_de_linha_e_de_paragrafo(self):
+        self.assertEqual(limpar_texto("a\u2028b\u2029c"), "a b c")
+
+    def test_texto_py_so_tem_ascii(self):
+        fonte = (RAIZ / "jarvis" / "texto.py").read_text(encoding="utf-8")
+        fora = sorted({f"U+{ord(c):04X}" for c in fonte if not c.isascii()})
+        self.assertEqual(fora, [], "a classe de caracteres deve usar só escapes \\uXXXX")
 
 
 class TestRepositorio(unittest.TestCase):

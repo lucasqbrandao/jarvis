@@ -82,7 +82,7 @@ class CerebroDemonstracao:
     @staticmethod
     def _conferir_parado(parado: threading.Event) -> None:
         if parado.is_set():
-            raise ErroCerebro("parado", "Parado pela pessoa.", tentar_de_novo=False, enviado=True)
+            raise ErroCerebro("parado", "Parado pela pessoa.", tentar_de_novo=False, enviado=False)
 
     @staticmethod
     def _ultima_da_pessoa(mensagens: list[dict]) -> list | str:

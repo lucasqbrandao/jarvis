@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS fatos_historico (
 CREATE TABLE IF NOT EXISTS resumos (
   id INTEGER PRIMARY KEY, criado_em TEXT DEFAULT (datetime('now','localtime')),
   de_id INTEGER, ate_id INTEGER, texto TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS semente (
+  id INTEGER PRIMARY KEY CHECK (id = 1), feita_em TEXT NOT NULL);
 """
 
 
@@ -143,10 +145,14 @@ class Memoria:
     # ----- fatos -----
 
     def semear(self, fatos: dict[str, str], origem: str) -> int:
+        """Semeia uma vez na vida do banco: a marca fica, e um apagamento posterior não traz a semente de volta."""
         with self._escrita() as con:
-            if con.execute("SELECT COUNT(*) FROM fatos").fetchone()[0] != 0:
+            if con.execute("SELECT 1 FROM semente WHERE id=1").fetchone() is not None:
                 return 0
             agora = self._agora_texto()
+            con.execute("INSERT INTO semente (id, feita_em) VALUES (1, ?)", (agora,))
+            if con.execute("SELECT COUNT(*) FROM fatos").fetchone()[0] != 0:
+                return 0
             for chave, valor in fatos.items():
                 con.execute(
                     "INSERT INTO fatos (chave, valor, origem, criado_em, atualizado_em) VALUES (?,?,?,?,?)",
@@ -259,6 +265,8 @@ class Memoria:
                     texto = _normalizar(l["texto"])
                     if any(a in texto for a in agulhas):
                         falas.append(l)
+                resumos = [r["id"] for r in con.execute("SELECT id, texto FROM resumos ORDER BY id")
+                           if any(a in _normalizar(r["texto"]) for a in agulhas)]
         elif tipo == "fala":
             falas = con.execute(
                 "SELECT id, quando, quem, texto FROM conversa WHERE id=?", (alvo["id"],)

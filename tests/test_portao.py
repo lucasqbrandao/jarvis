@@ -10,8 +10,12 @@ from pathlib import Path
 
 from jarvis import banco
 from jarvis.esquema import EsquemaNaoSuportado
+from jarvis.mascara import mascarar
 from jarvis.portao import ArmazemSempre, Decisao, Pedido, Portao
 from jarvis.tipos import Ferramenta, Risco
+
+CHAVE_FALSA = "sk-" + "ant-api03-" + "AbCdEfGhIjKlMnOpQrStUvWx"
+FRASE_LONGA = "argumentos inválidos: a frase de confirmação ficaria longa demais"
 
 ESQUEMA_APP = {
     "type": "object",
@@ -339,6 +343,37 @@ class TestConfirmacao(Base):
         self.assertEqual(self.chamadas, [])
         self.assertEqual(self.auditoria.da_fase("decisao")[0]["decisao"], "vencida")
 
+    def test_confirmacao_vencida_que_volta_sem_aprovar(self):
+        # é o que a sessão devolve quando o prazo acaba: aprovado False
+        def resposta(p):
+            self.relogio.t = p.vence_em + 1
+            return Decisao(p.id, False)
+
+        self.confirmar.resposta = resposta
+        p = self.com(self.ferr())
+        r = self.rodar(p)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["motivo"], "confirmação vencida")
+        self.assertEqual(self.auditoria.da_fase("decisao")[0]["decisao"], "vencida")
+
+    def test_aprovado_so_vale_se_for_true(self):
+        for valor in ("false", 1, "sim"):
+            with self.subTest(aprovado=valor):
+                self.auditoria.linhas.clear()
+                self.confirmar.resposta = lambda p, v=valor: Decisao(p.id, v)
+                p = self.com(self.ferr())
+                r = self.rodar(p)
+                self.assertFalse(r["ok"])
+                self.assertEqual(r["motivo"], MOTIVO_NAO_CONFIRMOU)
+                self.assertEqual(self.auditoria.da_fase("decisao")[0]["decisao"], "recusada")
+        self.assertEqual(self.chamadas, [])
+
+    def test_sempre_so_vale_se_for_true(self):
+        self.confirmar.resposta = lambda p: Decisao(p.id, True, sempre="false")
+        p = self.com(self.ferr())
+        self.assertTrue(self.rodar(p)["ok"])
+        self.assertEqual(self.sempre.listar(), [])
+
     def test_confirmacao_no_ultimo_instante_vale(self):
         def resposta(p):
             self.relogio.t = p.vence_em
@@ -427,6 +462,31 @@ class TestParada(Base):
         self.assertFalse(r["ok"])
         self.assertEqual(r["motivo"], "parado pela pessoa")
         self.assertEqual(self.chamadas, [])
+        self.assertEqual(self.auditoria.da_fase("decisao")[0]["decisao"], "parada")
+
+    def test_parado_durante_a_confirmacao_que_volta_sem_aprovar(self):
+        # é o que a sessão devolve quando o Parar derruba o cartão: aprovado False
+        def resposta(ped):
+            self.parado.set()
+            return Decisao(ped.id, False)
+
+        self.confirmar.resposta = resposta
+        p = self.com(self.ferr())
+        r = self.rodar(p)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["motivo"], "parado pela pessoa")
+        self.assertEqual(self.auditoria.da_fase("decisao")[0]["decisao"], "parada")
+
+    def test_parada_vale_mais_que_o_prazo_vencido(self):
+        def resposta(ped):
+            self.parado.set()
+            self.relogio.t = ped.vence_em + 1
+            return Decisao(ped.id, False)
+
+        self.confirmar.resposta = resposta
+        p = self.com(self.ferr())
+        r = self.rodar(p)
+        self.assertEqual(r["motivo"], "parado pela pessoa")
         self.assertEqual(self.auditoria.da_fase("decisao")[0]["decisao"], "parada")
 
     def test_parada_durante_a_execucao(self):
@@ -707,28 +767,65 @@ class TestArgumentos(Base):
     def test_frase_sem_controle_nem_direcao(self):
         esquema = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"],
                    "additionalProperties": False}
-        f = self.ferr(esquema=esquema, alvo=None, frase=lambda a: 'Guardar: x = "a\nb‮c"')
+        f = self.ferr(esquema=esquema, alvo=None, frase=lambda a: 'Guardar: x = "a\nb\u202ec"')
         p = self.com(f)
         self.rodar(p, args={"x": "1"})
         frase = self.confirmar.pedidos[0].frase
         self.assertNotIn("\n", frase)
-        self.assertNotIn("‮", frase)
-        self.assertLessEqual(len(frase), 600)
+        self.assertNotIn("\u202e", frase)
+        self.assertLessEqual(len(frase), 800)
         self.assertEqual(frase, 'Guardar: x = "a b c"')
 
-    def test_frase_comprida_e_cortada(self):
-        f = self.ferr(frase=lambda a: "z" * 5000)
+    def test_frase_de_800_passa_inteira(self):
+        f = self.ferr(frase=lambda a: "z" * 800)
         p = self.com(f)
-        self.rodar(p)
-        self.assertEqual(len(self.confirmar.pedidos[0].frase), 600)
+        self.assertTrue(self.rodar(p)["ok"])
+        self.assertEqual(self.confirmar.pedidos[0].frase, "z" * 800)
+
+    def test_frase_comprida_e_recusada_sem_cortar(self):
+        f = self.ferr(frase=lambda a: "z" * 801)
+        p = self.com(f)
+        r = self.rodar(p)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["motivo"], FRASE_LONGA)
+        self.assertEqual(r["frase"], "")
+        self.assertEqual(self.confirmar.pedidos, [])
+        self.assertEqual(self.chamadas, [])
+        self.assertEqual(self.auditoria.fases(), ["recusa"])
+        self.assertEqual(self.auditoria.linhas[0]["motivo"], FRASE_LONGA)
+
+    def test_frase_comprida_com_frase_log_tambem_e_recusada(self):
+        f = self.ferr(frase=lambda a: "z" * 801, frase_log=lambda a: "Abrir algo")
+        p = self.com(f)
+        r = self.rodar(p)
+        self.assertEqual(r["motivo"], FRASE_LONGA)
+        self.assertEqual(self.auditoria.da_fase("recusa")[0]["motivo"], FRASE_LONGA)
+        self.assertEqual(self.confirmar.pedidos, [])
 
     def test_frase_comprida_em_simulacao_leva_prefixo(self):
-        f = self.ferr(frase=lambda a: "z" * 5000)
+        f = self.ferr(frase=lambda a: "z" * 800)
         p = self.com(f, simulacao=True)
         self.rodar(p)
         frase = self.confirmar.pedidos[0].frase
         self.assertTrue(frase.startswith("[SIMULAÇÃO] z"))
-        self.assertEqual(len(frase), 600 + len("[SIMULAÇÃO] "))
+        self.assertEqual(len(frase), 800 + len("[SIMULAÇÃO] "))
+
+    def test_frase_e_medida_depois_da_mascara(self):
+        mascarar = lambda s: s.replace("S" * 500, "***")
+        f = self.ferr(frase=lambda a: "a" * 400 + "S" * 500)
+        p = self.com(f, mascarar=mascarar)
+        self.assertTrue(self.rodar(p)["ok"])
+        self.assertEqual(self.confirmar.pedidos[0].frase, "a" * 400 + "***")
+
+    def test_motivo_de_recusa_no_log_e_cortado_em_300(self):
+        p = self.com(self.ferr())
+        nome = "x" * 1000
+        r = self.rodar(p, args={"app": "notepad", nome: 1})
+        self.assertFalse(r["ok"])
+        self.assertIn(nome, r["motivo"])                             # o retorno não é cortado
+        linha = self.auditoria.da_fase("recusa")[0]["motivo"]
+        self.assertEqual(len(linha), 300)
+        self.assertTrue(r["motivo"].startswith(linha))
 
 
 class TestExecucao(Base):
@@ -798,6 +895,16 @@ class TestExecucao(Base):
                      mascarar=mascarar)
         r = self.rodar(p)
         self.assertEqual(r["saida"], {"t": "***", "l": ["*** 1"]})
+
+    def test_motivo_longo_e_mascarado_antes_do_corte(self):
+        def executar(a):
+            raise RuntimeError("a" * 270 + CHAVE_FALSA)
+
+        p = self.com(self.ferr(risco=Risco.VERDE, executar=executar), mascarar=mascarar)
+        r = self.rodar(p)
+        self.assertFalse(r["ok"])
+        self.assertNotIn("sk-ant-", r["motivo"])
+        self.assertNotIn("sk-ant-", self.auditoria.texto())
 
     def test_motivo_de_erro_e_mascarado(self):
         def executar(a):

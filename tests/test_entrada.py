@@ -7,6 +7,7 @@ import os
 import tempfile
 import threading
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -302,6 +303,20 @@ class TestIniciar(BaseEntrada):
         self.assertTrue(estado["simulacao"])
         self.assertEqual(estado["cerebro"], "demonstracao")
 
+    def test_iniciar_cerebro_teste_nao_tem_cerebro_de_resumo(self):
+        vistos = {}
+        verdadeiro = montar_sessao
+
+        def anotar(*args, **kw):
+            vistos.update(kw)
+            return verdadeiro(*args, **kw)
+
+        with mock.patch("jarvis.__main__.montar_sessao", side_effect=anotar):
+            codigo, _, _ = self._iniciar_e_olhar(["iniciar", "--cerebro-teste", "--sem-janela"])
+        self.assertEqual(codigo, 0)
+        self.assertIsInstance(vistos["cerebro"], CerebroDemonstracao)
+        self.assertIsNone(vistos["cerebro_resumo"])                # resumo de mentira não entra na memória
+
     def test_iniciar_com_chave_usa_a_fabrica_e_a_mesma_chave_nos_dois_cerebros(self):
         self.cofre.itens[NOME_CHAVE_API] = CHAVE_FALSA
         feitas = []
@@ -371,7 +386,7 @@ class TestDigaOi(BaseEntrada):
         self.assertEqual(pedido["ferramentas"], [])
         texto = pedido["mensagens"][0]["content"][0]["text"]
         self.assertEqual(texto, "Diga apenas: oi")
-        # o gasto ficou gravado, com a reserva já liquidada, sob a tarefa "diga-oi"
+        # o gasto ficou gravado, com a reserva já liquidada, sob a tarefa "diga-oi-AAAA-MM-DD" do dia
         import sqlite3
         con = sqlite3.connect(str(self.raiz / "dados" / "jarvis.db"))
         try:
@@ -379,7 +394,7 @@ class TestDigaOi(BaseEntrada):
         finally:
             con.close()
         self.assertEqual(len(linhas), 1)
-        self.assertEqual(linhas[0][0], "diga-oi")
+        self.assertEqual(linhas[0][0], f"diga-oi-{date.today().isoformat()}")
         self.assertEqual(linhas[0][1], 0)
         self.assertGreater(linhas[0][2], 0)
 
@@ -657,6 +672,7 @@ class TestDemonstracao(unittest.TestCase):
         with self.assertRaises(ErroCerebro) as ctx:
             _pensar(_mensagens("bom dia"), parado)
         self.assertEqual(ctx.exception.tipo, "parado")
+        self.assertFalse(ctx.exception.enviado)                   # nada saiu: a reserva é devolvida
 
     def test_demonstracao_pede_com_ids_diferentes(self):
         cerebro = CerebroDemonstracao()

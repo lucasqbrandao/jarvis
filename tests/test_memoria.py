@@ -85,6 +85,30 @@ class TestFatos(MemoriaBase):
         self.assertEqual(self.mem.semear({"a": "1", "b": "2"}, "x"), 2)
         self.assertEqual(self.mem.contagens()["fatos"], 2)
 
+    def test_semente_nao_volta_depois_de_esquecer_tudo(self):
+        self.assertEqual(self.mem.semear({"a": "1"}, "x"), 1)
+        self.mem.esquecer({"tipo": "tudo"})
+        self.assertEqual(self.mem.semear({"a": "1"}, "x"), 0)
+        self.assertEqual(self.mem.fatos(), [])
+
+    def test_semente_nao_volta_depois_de_reabrir_o_banco(self):
+        self.mem.semear({"a": "1"}, "x")
+        self.mem.esquecer({"tipo": "fato", "chave": "a"})
+        self.con.close()
+        con2, trava2 = abrir(self.arquivo)
+        self.addCleanup(con2.close)
+        mem2 = Memoria(con2, trava2)
+        mem2.criar_esquema()
+        self.assertEqual(mem2.semear({"a": "1"}, "x"), 0)
+        self.assertEqual(mem2.fatos(), [])
+
+    def test_banco_que_ja_tinha_fatos_nao_e_semeado_nem_depois(self):
+        self.mem.lembrar("cafe", "Ostradamus", "teste")
+        self.assertEqual(self.mem.semear({"a": "1"}, "x"), 0)
+        self.mem.esquecer({"tipo": "tudo"})
+        self.assertEqual(self.mem.semear({"a": "1"}, "x"), 0)
+        self.assertEqual(self.mem.fatos(), [])
+
     def test_mascara_e_aplicada(self):
         mem = Memoria(
             self.con, self.trava, mascarar=lambda s: s.replace("SEGREDO", "***")
@@ -218,11 +242,24 @@ class TestEsquecer(MemoriaBase):
         self.assertEqual(self.mem.buscar("ostradamus"), [])
         self.assertEqual(self.mem.contagens()["falas"], 0)
 
-    def test_esquecer_fato_nao_toca_nos_resumos(self):
+    def test_esquecer_fato_leva_os_resumos_que_citam_o_valor(self):
         self.mem.lembrar("cafe", "Ostradamus", "teste")
-        self.mem.gravar_resumo(1, 2, "falamos do Ostradamus")
-        r = self.mem.esquecer({"tipo": "fato", "chave": "cafe"})
-        self.assertEqual(r["resumos"], 0)
+        self.mem.corrigir("cafe", "Bistrô", "teste")
+        self.mem.gravar_resumo(1, 2, "falamos do OSTRADAMUS")           # valor antigo, outra caixa
+        self.mem.gravar_resumo(1, 2, "o café agora é o bistro da esquina")   # valor atual, sem acento
+        self.mem.gravar_resumo(1, 2, "falamos do tempo")
+        alvo = {"tipo": "fato", "chave": "cafe"}
+        self.assertEqual(self.mem.previa_esquecer(alvo)["resumos"], 2)
+        r = self.mem.esquecer(alvo)
+        self.assertEqual(r["resumos"], 2)
+        textos = [l[0] for l in self.con.execute("SELECT texto FROM resumos")]
+        self.assertEqual(textos, ["falamos do tempo"])
+
+    def test_esquecer_fato_de_valor_curto_nao_puxa_resumos(self):
+        self.mem.lembrar("x", "ok", "teste")
+        self.mem.gravar_resumo(1, 2, "ok, ficou combinado")
+        self.assertEqual(self.mem.previa_esquecer({"tipo": "fato", "chave": "x"})["resumos"], 0)
+        self.mem.esquecer({"tipo": "fato", "chave": "x"})
         self.assertEqual(self.mem.contagens()["resumos"], 1)
 
     def test_esquecer_fato_inexistente_nao_apaga_nada(self):

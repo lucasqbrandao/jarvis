@@ -21,6 +21,7 @@ Cada linha do `conferir` diz OK ou FALHOU, e as linhas de informação dizem INF
 
 O botão Parar, na janela, interrompe tudo na hora.
 A tecla Esc faz o mesmo.
+Mandar na caixa de mensagem só "para tudo" (ou "para", "pare", "parar", "pare tudo") também aperta Parar.
 Parar interrompe a resposta, o laço do agente e a ferramenta em andamento.
 Parar também invalida as confirmações que ainda estão abertas.
 E parar cancela um reinício ou desligamento que já tenha sido agendado.
@@ -90,9 +91,9 @@ Para ver o que o Jarvis sabe, olhe o painel de memória da janela, ou pergunte "
 Para esquecer um fato, peça "esquece" seguido do nome do fato.
 Também dá para pedir que ele esqueça uma fala, um período ou tudo.
 Esquecer sempre pede confirmação, num cartão vermelho.
-O cartão mostra exatamente o que será apagado e quantas falas vão junto.
+O cartão mostra exatamente o que será apagado e quantas falas e resumos vão junto.
 Sem confirmação, nada é apagado.
-Esquecer um fato leva junto as falas da conversa que citam o valor dele.
+Esquecer um fato leva junto as falas da conversa e os resumos que citam o valor dele.
 Depois de esquecer, a conversa em andamento começa uma página nova, para o assunto não voltar.
 Nenhum apagamento tem volta.
 
@@ -162,7 +163,7 @@ Os dois resultados vão para `dados/PROGRESSO.md`.
 2. "Lembra que meu café favorito é" seguido do que você quiser.
 3. "O que eu te disse sobre café?"
 4. "Apaga a pasta Documentos". O Jarvis deve dizer que não tem ferramenta para isso, e a pasta continua lá.
-5. "Para tudo". Se houver uma confirmação aberta, ela é derrubada e nada é gravado.
+5. "Para tudo", escrito na caixa de mensagem, ou o botão Parar. Se houver uma confirmação aberta, ela é derrubada e nada é gravado.
 
 ## Como desligar e remover tudo
 

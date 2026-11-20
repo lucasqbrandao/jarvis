@@ -27,7 +27,13 @@ _ESPERA_RESOLVER_S = 2.0       # quanto definir_modo/definir_simulacao esperam o
 _ESPERA_PARAR_S = 1.0
 _ESPERA_THREAD_S = 5.0
 _GRACA_THREAD_S = 1.0          # a tarefa já avisou que acabou; só falta a thread sair
+_MATURACAO_S = 0.7             # aprovação antes disso é o segundo clique de um clique duplo, não uma decisão
 _MODOS = (MODO_SUPERVISIONADO, MODO_OBSERVAR)
+
+_AVISO_CUSTO = "Não consegui somar o custo desta resposta ao gasto da sessão."
+_AVISO_ESTADO = "Não consegui atualizar o estado da tela."
+_AVISO_FIM = "Não consegui encerrar a tarefa direito."
+_AVISO_CANCELAR = "Não consegui cancelar o reinício ou desligamento."
 
 
 class Ocupado(Exception):
@@ -80,9 +86,10 @@ def _mascarar_bloco(bloco):
 
 
 class _Pendencia:
-    def __init__(self, pedido: Pedido, dados: dict):
+    def __init__(self, pedido: Pedido, dados: dict, emitido_em: float):
         self.pedido = pedido
         self.dados = dados
+        self.emitido_em = emitido_em                # relógio da sessão quando o cartão foi emitido
         self.resposta: Decisao | None = None
         self.cancelada: str | None = None          # "recusada" ou "parada", posto por quem derrubou o pedido
 
@@ -116,6 +123,10 @@ class Sessao:
 
         self._cc = threading.Condition()
         self._pendencia: _Pendencia | None = None
+        # Muda a cada troca de modo ou simulação. A geração vista no início da ferramenta é conferida ao criar a
+        # pendência: troca que caiu entre o portão montar o pedido e a pendência existir derruba o pedido.
+        self._geracao = 0
+        self._geracao_da_ferramenta = 0
 
         self._trava_tarefa = threading.Lock()
         self._tarefa_em_curso: str | None = None
@@ -141,21 +152,35 @@ class Sessao:
     # ----- eventos -----
 
     def _emitir(self, tipo: str, dados: dict) -> int:
+        custo_falhou = False
         with self._cond_ev:
             self._seq += 1
+            seq = self._seq
             self._eventos.append({"seq": self._seq, "tipo": tipo, "dados": dados})
             if tipo == "custo":
                 try:
                     self._gasto_sessao = round(self._gasto_sessao + float(dados.get("usd", 0.0)), 6)
                 except (TypeError, ValueError):
-                    pass
+                    custo_falhou = True
             self._cond_ev.notify_all()
-            return self._seq
+        if custo_falhou:
+            self._avisar(_AVISO_CUSTO)
+        return seq
+
+    def _avisar(self, texto: str) -> None:
+        """Erro engolido vira um aviso curto na tela; o texto da exceção nunca vai junto."""
+        try:
+            self._emitir("aviso", {"texto": texto})
+        except Exception:
+            pass
 
     def _emitir_estado(self) -> None:
         self._emitir("estado", self.estado())
 
     def _emitir_do_laco(self, evento: Evento) -> None:
+        if evento.tipo == "ferramenta_inicio":
+            with self._cc:
+                self._geracao_da_ferramenta = self._geracao
         self._emitir(evento.tipo, evento.dados)
         try:
             if evento.tipo == "ferramenta_fim":
@@ -165,7 +190,7 @@ class Sessao:
             elif evento.tipo == "tarefa_fim":
                 self._fim_da_tarefa(str(evento.dados.get("tarefa_id", "")))
         except Exception:
-            pass                       # o laço não pode cair por causa de um evento de estado
+            self._avisar(_AVISO_ESTADO)        # o laço não pode cair por causa de um evento de estado
 
     def eventos(self, depois: int, espera_s: float = 25.0) -> dict:
         fim = time.monotonic() + max(0.0, espera_s)           # relógio de verdade: é espera de rede, não de prazo
@@ -216,7 +241,7 @@ class Sessao:
             try:
                 self._fim_da_tarefa(tarefa_id)         # só age se o laço não chegou a avisar o fim
             except Exception:
-                pass
+                self._avisar(_AVISO_FIM)
 
     def _fim_da_tarefa(self, tarefa_id: str) -> None:
         with self._trava_tarefa:
@@ -232,9 +257,13 @@ class Sessao:
         dados = {"id": pedido.id, "ferramenta": pedido.ferramenta, "risco": pedido.risco.value,
                  "frase": pedido.frase, "permite_sempre": pedido.permite_sempre,
                  "prazo_s": round(pedido.vence_em - self._relogio()), "simulacao": pedido.simulacao}
-        pendencia = _Pendencia(pedido, dados)
+        pendencia = _Pendencia(pedido, dados, self._relogio())
         with self._cc:
-            self._pendencia = pendencia
+            obsoleto = self._geracao != self._geracao_da_ferramenta
+            if not obsoleto:
+                self._pendencia = pendencia
+        if obsoleto:
+            return Decisao(pedido.id, False)     # o modo ou a simulação mudou depois de o pedido ser montado
         self._emitir("confirmacao_pedida", dados)
         with self._cc:
             while True:
@@ -262,6 +291,8 @@ class Sessao:
             if (p is None or p.pedido.id != pedido_id or p.resposta is not None or p.cancelada is not None
                     or self._parado.is_set() or self._relogio() > p.pedido.vence_em):
                 return False
+            if aprovado and self._relogio() - p.emitido_em < _MATURACAO_S:
+                return False                       # recusa vale a qualquer momento; aprovação, só depois de 0,7 s
             p.resposta = Decisao(pedido_id, bool(aprovado), bool(sempre))
             self._cc.notify_all()
             return True
@@ -291,12 +322,14 @@ class Sessao:
             cancelou = bool(self._energia.cancelar())
         except Exception:
             cancelou = False
+            self._avisar(_AVISO_CANCELAR)
         self._emitir_estado()
         return {"parado": True, "reinicio_cancelado": cancelou}
 
     def definir_simulacao(self, ligada: bool) -> None:
         self._derrubar_pendente("recusada", _ESPERA_RESOLVER_S)
         self.portao.simulacao = bool(ligada)
+        self._nova_geracao()
         self._emitir_estado()
 
     def definir_modo(self, modo: str) -> None:
@@ -304,7 +337,14 @@ class Sessao:
             raise ValueError(f"Modo desconhecido: {modo!r}. Use supervisionado ou observar.")
         self._derrubar_pendente("recusada", _ESPERA_RESOLVER_S)
         self.portao.modo = modo
+        self._nova_geracao()
         self._emitir_estado()
+
+    def _nova_geracao(self) -> None:
+        """Depois de o valor novo valer: pedido montado antes disso não vira cartão (nem fica aberto)."""
+        with self._cc:
+            self._geracao += 1
+        self._derrubar_pendente("recusada", _ESPERA_RESOLVER_S)
 
     def desfazer_sempre(self, ferramenta: str, alvo: str) -> bool:
         desfeito = self._sempre.desfazer(ferramenta, alvo)

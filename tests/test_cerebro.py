@@ -340,6 +340,16 @@ class TestAmbiente(unittest.TestCase):
                     raise RuntimeError("falha dentro do bloco")
             self.assertEqual({n: os.environ.get(n) for n in self.NOMES}, antes)
 
+    def test_ambiente_tira_as_variaveis_do_opentelemetry(self):
+        otel = {"OTEL_EXPORTER_OTLP_ENDPOINT": "https://coletor.exemplo", "OTEL_SDK_DISABLED": "false",
+                "otel_minusculo": "1"}
+        with patch.dict(os.environ, otel):
+            with ambiente_sem_interferencia():
+                for nome in otel:
+                    self.assertNotIn(nome, os.environ, nome)
+            for nome, valor in otel.items():
+                self.assertEqual(os.environ.get(nome), valor, nome)
+
     def test_ambiente_nao_desfaz_o_que_o_bloco_criou(self):
         with patch.dict(os.environ, self._ambiente()):
             with ambiente_sem_interferencia():
@@ -523,13 +533,29 @@ class TestAdaptadorComPacoteDeMentira(unittest.TestCase):
         _pensar(cerebro)
         self.assertEqual(len(self.registro["construcoes"]), 1)
         self.assertEqual(self.registro["construcoes"][0],
-                         {"api_key": CHAVE_FALSA, "base_url": URL_FIXA, "max_retries": 0, "timeout": 30.0})
+                         {"api_key": CHAVE_FALSA, "base_url": URL_FIXA, "max_retries": 0, "timeout": 30.0,
+                          "open_telemetry": False})
         ambiente = self.registro["ambiente_na_construcao"][0]
         for nome in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "HTTPS_PROXY", "SSL_CERT_FILE"):
             self.assertNotIn(nome, ambiente)
         # depois da chamada o ambiente da pessoa está de volta.
         self.assertEqual(os.environ["ANTHROPIC_API_KEY"], "outra")
         self.assertEqual(os.environ["HTTPS_PROXY"], "http://proxy.exemplo:1")
+
+    def test_falha_ao_criar_o_cliente_vira_erro_do_cerebro(self):
+        def construtor_que_falha(**kwargs):
+            raise RuntimeError("detalhe com a chave " + CHAVE_FALSA)
+
+        self.modulo.Anthropic = construtor_que_falha
+        with self.assertRaises(ErroCerebro) as ctx:
+            _pensar(CerebroAnthropic(CHAVE_FALSA))
+        erro = ctx.exception
+        self.assertEqual((erro.tipo, erro.tentar_de_novo, erro.enviado), ("pedido_invalido", False, False))
+        self.assertEqual(erro.mensagem, "Não consegui preparar o cliente da Anthropic.")
+        self.assertNotIn(CHAVE_FALSA, repr(erro))
+        self.assertIsNone(erro.__cause__)
+        self.assertIsNone(erro.__context__)
+        self.assertEqual(self.registro["pedidos"], [])
 
     def test_prazo_padrao(self):
         self._com_fluxo(_Fluxo(self._eventos(), MSG))

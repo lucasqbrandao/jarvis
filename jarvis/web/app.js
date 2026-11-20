@@ -22,7 +22,18 @@ function palavraDoRisco(codigo) {
   if (codigo === 'A') {
     return 'amarelo';
   }
-  return 'amarelo'; // código desconhecido: o cartão pede atenção igual
+  return 'vermelho'; // código desconhecido: falha para o mais alarmante
+}
+
+// Texto digitado que é só um pedido de parada ("para", "pare tudo"...) -> true:
+// a página aperta Parar em vez de mandar a mensagem ao modelo.
+function ehPedidoDeParada(texto) {
+  if (typeof texto !== 'string') {
+    return false;
+  }
+  var limpo = texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[.!?…\s]+$/, '').trim().replace(/\s+/g, ' ');
+  return ['para', 'pare', 'parar', 'para tudo', 'pare tudo'].indexOf(limpo) !== -1;
 }
 
 // (ok, resumo) de ferramenta_fim -> situação da linha de ferramenta.
@@ -48,6 +59,7 @@ function situacaoDaFerramenta(ok, resumo) {
   var ESPERA_MAX_MS = 10000;
   var TEMPO_PEDIDO_MS = 15000;
   var TEMPO_EVENTOS_MS = 40000;
+  var ESPERA_CONFIRMAR_MS = 1000;   // o cartão novo nasce com Confirmar desligado por este tempo
 
   // ---------------------------------------------------------------------
   // Código de acesso e pedidos
@@ -377,7 +389,9 @@ function situacaoDaFerramenta(ok, resumo) {
       permiteSempre: !!pedido.permite_sempre,
       prazoFim: Date.now() + (Number(pedido.prazo_s) || 0) * 1000,
       temPrazo: Number(pedido.prazo_s) > 0,
-      seqAbertura: seqAbertura
+      seqAbertura: seqAbertura,
+      prontoEm: Date.now() + ESPERA_CONFIRMAR_MS,
+      respondendo: false
     };
     elConfirmacao.classList.remove('risco-amarelo', 'risco-vermelho');
     elConfirmacao.classList.add(vermelho ? 'risco-vermelho' : 'risco-amarelo');
@@ -386,8 +400,15 @@ function situacaoDaFerramenta(ok, resumo) {
     cartao.frase.textContent = pedido.frase || pedido.ferramenta || '';
     cartao.sempre.checked = false;
     cartao.sempreRotulo.hidden = !pedido.permite_sempre;
-    cartao.confirmar.disabled = false;
+    // O segundo clique de um clique duplo no cartão anterior não pode confirmar este.
+    cartao.confirmar.disabled = true;
     cartao.recusar.disabled = false;
+    var idAberto = pedido.id;
+    setTimeout(function () {
+      if (cartaoAberto && cartaoAberto.id === idAberto && !cartaoAberto.respondendo) {
+        cartao.confirmar.disabled = false;
+      }
+    }, ESPERA_CONFIRMAR_MS);
     elConfirmacao.hidden = false;
     atualizarPrazo();
     cartao.recusar.focus();
@@ -420,22 +441,33 @@ function situacaoDaFerramenta(ok, resumo) {
     if (!cartaoAberto || semAutorizacao) {
       return;
     }
+    if (aprovado && Date.now() < cartaoAberto.prontoEm) {
+      return; // cedo demais: o clique era para o cartão anterior
+    }
+    var aberto = cartaoAberto;
     var corpo = {
-      id: cartaoAberto.id,
+      id: aberto.id,
       aprovado: aprovado,
-      sempre: aprovado && cartaoAberto.permiteSempre && cartao.sempre.checked
+      sempre: aprovado && aberto.permiteSempre && cartao.sempre.checked
     };
+    aberto.respondendo = true;
     cartao.confirmar.disabled = true;
     cartao.recusar.disabled = true;
     api.pedir('/api/confirmar', corpo).then(function (r) {
       if (!r.ok && r.status !== 401) {
         linhaDeSistema('erro', textoDoErro(r.dados, 'Não consegui enviar a resposta da confirmação.'));
+        if (cartaoAberto === aberto) {
+          aberto.respondendo = false;
+          cartao.recusar.disabled = false;
+          cartao.confirmar.disabled = Date.now() < aberto.prontoEm;
+        }
       }
       return atualizarEstado();
     }).catch(function () {
       linhaDeSistema('erro', 'Sem contato com o Jarvis. A resposta da confirmação não chegou.');
-      if (cartaoAberto) {
-        cartao.confirmar.disabled = false;
+      if (cartaoAberto === aberto) {
+        aberto.respondendo = false;
+        cartao.confirmar.disabled = Date.now() < aberto.prontoEm;
         cartao.recusar.disabled = false;
       }
     });
@@ -751,6 +783,13 @@ function situacaoDaFerramenta(ok, resumo) {
     if (!texto || semAutorizacao || enviando) {
       return;
     }
+    if (ehPedidoDeParada(texto)) {
+      // "Para tudo" digitado vale o botão Parar: não espera a tarefa em andamento acabar.
+      elEntrada.value = '';
+      parar();
+      elEntrada.focus();
+      return;
+    }
     enviando = true;
     atualizarEnvio();
     try {
@@ -780,8 +819,10 @@ function situacaoDaFerramenta(ok, resumo) {
       var r = await api.pedir('/api/parar', {});
       if (r.ok) {
         linhaUnica('parado', 'Parado.');
-        if (haviaReinicio) {
-          linhaUnica('parado', 'Reinício cancelado.');
+        if (r.dados && r.dados.reinicio_cancelado === true) {
+          linhaUnica('parado', 'Reinício ou desligamento cancelado.');
+        } else if (haviaReinicio) {
+          linhaDeSistema('erro', 'Não consegui cancelar. Aperte Win+R e rode: shutdown /a');
         }
       } else if (r.status !== 401) {
         linhaDeSistema('erro', textoDoErro(r.dados, 'Não consegui parar. Aperte Parar de novo.'));

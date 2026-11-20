@@ -468,6 +468,29 @@ class TestParadaDoModelo(Base):
         self.assertEqual(self.eventos_de("texto_fim"), [{"texto": "fim"}])
         assert_historico_valido(self, historico)
 
+    def test_resposta_vazia_nao_deixa_mensagem_sem_conteudo(self):
+        vazia = Resposta(texto="", chamadas=(), motivo_parada="end_turn", modelo="claude-opus-5-5",
+                         uso=Uso(100, 0, 0, 0), blocos=[])
+        laco = self.montar([vazia, resposta_texto("agora sim")])
+        historico = self.rodar(laco)
+        self.assertEqual(historico[-1], {"role": "assistant",
+                                         "content": [{"type": "text", "text": "(sem resposta)"}]})
+        self.assertEqual(self.eventos_de("aviso"), [{"texto": "O modelo não respondeu nada desta vez."}])
+        self.assertEqual(self.eventos_de("texto_fim"), [])
+        self.assertEqual(self.conversa(), [("voce", "oi")])
+        assert_historico_valido(self, historico)
+        self.eventos.clear()
+        self.rodar(laco, "de novo", historico)
+        for m in self.cerebro.pedidos[1]["mensagens"]:
+            self.assertTrue(m["content"], m)
+
+    def test_resposta_so_com_espacos_conta_como_vazia(self):
+        laco = self.montar([resposta_texto("   ")])
+        historico = self.rodar(laco)
+        self.assertEqual(historico[-1]["content"], [{"type": "text", "text": "(sem resposta)"}])
+        self.assertEqual(self.eventos_de("aviso"), [{"texto": "O modelo não respondeu nada desta vez."}])
+        self.assertEqual(self.conversa(), [("voce", "oi")])
+
     def test_tool_use_sem_chamadas_nao_deixa_o_historico_invalido(self):
         resposta = dataclasses.replace(resposta_texto("x"), motivo_parada="tool_use")
         laco = self.montar([resposta])
@@ -488,14 +511,23 @@ class TestTetos(Base):
         self.assertEqual(self.gasto.do_dia(), 0.0)
         assert_historico_valido(self, historico)
 
+    def reserva_do_primeiro_pedido(self, historico) -> str:
+        """A reserva que o laço tentou fazer, com vírgula decimal, como a frase do teto a mostra."""
+        usd = pior_caso_usd(self.config.modelo, bytes_do_pedido(
+            mensagens=historico[:1], ferramentas=self.portao.descricoes_api(), sistema=SISTEMA),
+            self.config.max_tokens)
+        return f"{usd:.2f}".replace(".", ",")
+
     def test_teto_do_dia_diz_os_valores(self):
         gasto = self.novo_gasto(teto_dia=3.0, teto_tarefa=3.0)
         gasto.reservar("outra", 2.95)
         laco = self.montar([resposta_texto("não deveria chegar")], gasto=gasto)
         historico = self.rodar(laco)
         self.assertEqual(self.cerebro.pedidos, [])
+        reserva = self.reserva_do_primeiro_pedido(historico)
         self.assertEqual(self.eventos_de("erro"), [
-            {"texto": "Parei: o teto de gasto do dia (US$ 3,00) foi atingido. Gasto de hoje: US$ 2,95."}])
+            {"texto": f"Parei: a reserva do próximo pedido (US$ {reserva}) não cabe no teto de gasto do dia "
+                      f"(US$ 3,00). Gasto de hoje até aqui: US$ 2,95."}])
         assert_historico_valido(self, historico)
 
     def test_teto_da_tarefa_diz_os_valores(self):
@@ -504,8 +536,11 @@ class TestTetos(Base):
         laco = self.montar([resposta_texto("não deveria chegar")], gasto=gasto)
         historico = self.rodar(laco)
         self.assertEqual(self.cerebro.pedidos, [])
+        reserva = self.reserva_do_primeiro_pedido(historico)
+        self.assertNotEqual(reserva, "0,00")
         self.assertEqual(self.eventos_de("erro"), [
-            {"texto": "Parei: o teto de gasto da tarefa (US$ 0,50) foi atingido. Gasto da tarefa: US$ 0,40."}])
+            {"texto": f"Parei: a reserva do próximo pedido (US$ {reserva}) não cabe no teto de gasto da tarefa "
+                      f"(US$ 0,50). Gasto da tarefa até aqui: US$ 0,40."}])
         assert_historico_valido(self, historico)
 
     def test_limite_de_pedidos_por_tarefa(self):
@@ -819,6 +854,17 @@ class TestVirarPagina(Base):
         self.assertNotIn("virar_pagina", bloco["content"])
         self.assertIs(bloco["is_error"], False)
         assert_historico_valido(self, historico)
+
+    def test_fala_final_depois_de_esquecer_nao_volta_a_memoria(self):
+        esquecer = self.ferramenta("esquecer_teste", esquema=SEM_ARGS, executar=lambda a: {"esquecido": True},
+                                   frase=lambda a: "Esquecer", vira_pagina=True)
+        final = "Esqueci que seu café favorito era expresso duplo."
+        laco = self.montar([resposta_ferramenta("esquecer_teste", {}), resposta_texto(final)],
+                           ferramentas=[esquecer])
+        self.rodar(laco, "esquece meu café")
+        self.assertEqual(self.eventos_de("texto_fim"), [{"texto": final}])       # a pessoa ainda lê a resposta
+        self.assertEqual(self.conversa(), [("voce", "esquece meu café")])
+        self.assertEqual(self.memoria.buscar("expresso"), [])
 
     def test_ferramenta_que_falha_nao_vira_a_pagina(self):
         def falha(args):

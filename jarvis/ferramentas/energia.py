@@ -93,13 +93,21 @@ class EstadoEnergia:
             return True
 
 
+_MAX_PROGRAMAS = 15     # nomes na frase do cartão: o portão recusa frase acima de 800 caracteres
+_MAX_NOME = 28
+
+
 def criar(win, estado: EstadoEnergia) -> list[Ferramenta]:
     def programas() -> str:
         janelas = win.janelas()
         nomes = sorted({j.app.lower() for j in janelas if j.app})
+        itens = [n if len(n) <= _MAX_NOME else n[:_MAX_NOME] + "…" for n in nomes[:_MAX_PROGRAMAS]]
+        resto = len(nomes) - len(itens)
+        if resto > 0:
+            itens.append(f"mais {resto} programa" + ("" if resto == 1 else "s"))
         if any(not j.app for j in janelas):
-            nomes.append("outros programas não identificados")
-        return ", ".join(nomes) if nomes else "nenhum programa com janela aberta"
+            itens.append("outros programas não identificados")
+        return ", ".join(itens) if itens else "nenhum programa com janela aberta"
 
     def frase(args: dict) -> str:
         verbo = _VERBO[args["acao"]]

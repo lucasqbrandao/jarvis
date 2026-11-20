@@ -8,6 +8,7 @@ PALAVRAS_SUPORTADAS = frozenset({
     "minimum", "maximum", "maxLength", "minLength", "maxItems", "minItems", "description",
 })
 TIPOS_SUPORTADOS = frozenset({"object", "string", "integer", "number", "boolean", "array"})
+_PALAVRAS_NUMERICAS = ("minimum", "maximum", "maxLength", "minLength", "maxItems", "minItems")
 
 _NOME_DO_TIPO = {
     "object": "um objeto",
@@ -41,6 +42,10 @@ def _conferir(no, caminho: str) -> None:
     tipo = no.get("type")
     if tipo not in TIPOS_SUPORTADOS:
         raise EsquemaNaoSuportado(f"{caminho}: tipo não suportado: {tipo!r}")
+    for palavra in _PALAVRAS_NUMERICAS:
+        valor = no.get(palavra, 0)
+        if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+            raise EsquemaNaoSuportado(f"{caminho}: {palavra} precisa ser um número")
     if tipo == "object":
         if no.get("additionalProperties") is not False:
             raise EsquemaNaoSuportado(f"{caminho}: todo objeto precisa de additionalProperties False")

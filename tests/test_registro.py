@@ -1,4 +1,5 @@
 """Registro da v1: a tabela do desenho, a montagem das ferramentas e as regras do pacote."""
+import ast
 import dataclasses
 import os
 import re
@@ -188,33 +189,114 @@ def _relativo(p: Path) -> str:
     return p.relative_to(RAIZ).as_posix()
 
 
+_SO_APPS_E_PASTAS = {"jarvis/ferramentas/apps.py", "jarvis/ferramentas/pastas.py"}
+_SO_APPS = {"jarvis/ferramentas/apps.py"}
+_COM_SUBPROCESS = {"jarvis/ferramentas/apps.py", "jarvis/ferramentas/energia.py", "jarvis/janela.py"}
+_COM_ANTHROPIC = {"jarvis/cerebro/anthropic_adaptador.py"}
+
+
+_NOMES_PROIBIDOS = {"system", "popen", "startfile", "__import__", "eval", "exec"}
+# spawn* e exec* são as famílias do módulo os (os.spawnv, os.execv, os.posix_spawn...). Para exec* vale a
+# família do os, e não qualquer nome que comece com "exec": `Ferramenta.executar` é a interface das ferramentas.
+_NOME_PROIBIDO = re.compile(r"^((posix_)?spawn\w*|exec[lv]p?e?|ShellExecute\w*)$")
+
+
+def _nome_proibido(nome: str | None) -> bool:
+    return nome is not None and (nome in _NOMES_PROIBIDOS or bool(_NOME_PROIBIDO.match(nome)))
+
+
+def _violacoes(fonte: str, rel: str) -> list[str]:
+    """O que o arquivo `rel`, com este conteúdo, faz contra a lista fechada de efeitos. Lido com `ast`."""
+    achados = []
+    for no in ast.walk(ast.parse(fonte)):
+        if isinstance(no, ast.Call):
+            for kw in no.keywords:
+                if kw.arg == "shell" and not (isinstance(kw.value, ast.Constant) and kw.value.value is False):
+                    achados.append("shell diferente de False")
+        nomes: list[str | None] = []
+        if isinstance(no, ast.Name):
+            nomes = [no.id]
+        elif isinstance(no, ast.Attribute):
+            nomes = [no.attr]
+        elif isinstance(no, (ast.Import, ast.ImportFrom)):
+            nomes = [a.name for a in no.names] + [a.asname for a in no.names]
+            modulos = [a.name for a in no.names] if isinstance(no, ast.Import) else [no.module or ""]
+            raizes = {m.split(".")[0] for m in modulos}
+            if "subprocess" in raizes and rel not in _COM_SUBPROCESS:
+                achados.append("import subprocess")
+            if "anthropic" in raizes and rel not in _COM_ANTHROPIC:
+                achados.append("import anthropic")
+        for nome in nomes:
+            if _nome_proibido(nome):
+                achados.append(f"nome proibido: {nome}")
+        if isinstance(no, ast.Constant) and isinstance(no.value, str) and "shellexecute" in no.value.lower():
+            achados.append("ShellExecute em texto")
+    baixo = fonte.lower()
+    for termo in ("powershell", "pwsh"):
+        if rel not in _SO_APPS_E_PASTAS and termo in baixo:
+            achados.append(termo)
+    for termo in ("cmd.exe", ".bat", ".cmd"):
+        if rel not in _SO_APPS and termo in baixo:
+            achados.append(termo)
+    return achados
+
+
+# Cada trecho fura a regra; o guarda tem de reprovar todos (fora dos arquivos que a regra libera).
+DESVIOS = {
+    "shell com espaço": "subprocess.run(['x'], shell = True)",
+    "shell verdadeiro sem True": "f(shell=1)",
+    "shell vindo de variável": "f(shell=ligar)",
+    "import em lista": "import os, subprocess",
+    "import de submódulo": "import subprocess.run",
+    "startfile": "os.startfile('a.bat')",
+    "spawn": "os.spawnv(0, 'x', [])",
+    "spawn importado": "from os import spawnl",
+    "exec do os": "os.execv('x', [])",
+    "__import__": "__import__('subprocess')",
+    "eval": "eval('1')",
+    "exec": "exec('x = 1')",
+    "system": "os.system('x')",
+    "system importado": "from os import system as s",
+    "popen": "os.popen('x')",
+    "anthropic em lista": "import os, anthropic",
+    "anthropic de submódulo": "from anthropic.types import Message",
+    "ShellExecute por atributo": "ctypes.windll.shell32.ShellExecuteW(None, 'open', 'x', None, None, 1)",
+    "ShellExecute por texto": "getattr(shell32, 'ShellExecuteW')",
+    "arquivo .cmd": "alvo = 'instalar.cmd'",
+}
+
+# Código que a regra permite: o guarda não pode reprovar.
+PERMITIDOS = {
+    "executar de ferramenta": ("jarvis/portao.py", "saida = f.executar(args)"),
+    "Popen sem shell no app": ("jarvis/ferramentas/apps.py",
+                               "import subprocess\nsubprocess.Popen([caminho], shell=False)"),
+    "anthropic no adaptador": ("jarvis/cerebro/anthropic_adaptador.py", "def f():\n    import anthropic"),
+    "system como chave de JSON": ("jarvis/cerebro/pedido.py", "corpo = {'system': sistema}"),
+}
+
+
 class TestRegrasDoPacote(unittest.TestCase):
+    def test_guarda_reprova_os_desvios(self):
+        for nome, trecho in DESVIOS.items():
+            with self.subTest(desvio=nome):
+                self.assertTrue(_violacoes(trecho, "jarvis/qualquer.py"), trecho)
+
+    def test_guarda_aceita_o_que_a_regra_permite(self):
+        for nome, (rel, trecho) in PERMITIDOS.items():
+            with self.subTest(caso=nome):
+                self.assertEqual(_violacoes(trecho, rel), [])
+
     def test_nada_de_terminal_no_pacote(self):
         arquivos = _arquivos_do_pacote()
         self.assertTrue(arquivos)
-        so_apps_e_pastas = {"jarvis/ferramentas/apps.py", "jarvis/ferramentas/pastas.py"}
-        so_apps = {"jarvis/ferramentas/apps.py"}
-        com_subprocess = {"jarvis/ferramentas/apps.py", "jarvis/ferramentas/energia.py", "jarvis/janela.py"}
-        import_subprocess = re.compile(r"^\s*(import\s+subprocess\b|from\s+subprocess\s+import\b)", re.M)
         for p in arquivos:
             rel = _relativo(p)
-            texto = p.read_text(encoding="utf-8")
-            baixo = texto.lower()
-            for proibido in ("shell=true", "os.system", "os.popen", "eval(", "exec("):
-                self.assertNotIn(proibido, baixo, f"{rel} contém {proibido}")
-            for termo in ("powershell", "pwsh"):
-                if rel not in so_apps_e_pastas:
-                    self.assertNotIn(termo, baixo, f"{rel} contém {termo}")
-            for termo in ("cmd.exe", ".bat"):
-                if rel not in so_apps:
-                    self.assertNotIn(termo, baixo, f"{rel} contém {termo}")
-            if rel not in com_subprocess:
-                self.assertIsNone(import_subprocess.search(texto), f"{rel} importa subprocess")
+            with self.subTest(arquivo=rel):
+                self.assertEqual(_violacoes(p.read_text(encoding="utf-8"), rel), [])
 
     def test_so_o_adaptador_importa_o_pacote(self):
-        padrao = re.compile(r"^\s*(import|from)\s+anthropic(\s|\.|$)", re.M)
         achados = [_relativo(p) for p in _arquivos_do_pacote()
-                   if padrao.search(p.read_text(encoding="utf-8"))]
+                   if "import anthropic" in _violacoes(p.read_text(encoding="utf-8"), "jarvis/qualquer.py")]
         self.assertEqual(achados, ["jarvis/cerebro/anthropic_adaptador.py"])
 
 

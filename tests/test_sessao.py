@@ -9,6 +9,7 @@ from pathlib import Path
 from jarvis.caminhos import Caminhos
 from jarvis.config import Config
 from jarvis.ferramentas import TABELA_V1
+from jarvis.laco import Evento
 from jarvis.montagem import ORIGEM_DA_SEMENTE, SEMENTE, montar_sessao
 from jarvis.sessao import Ocupado, Sessao, _CerebroMascarado
 from tests.falso import CerebroFalso, resposta_ferramenta, resposta_texto
@@ -102,10 +103,17 @@ class BaseSessao(unittest.TestCase):
     def achar(eventos: list[dict], tipo: str) -> dict:
         return next(e for e in eventos if e["tipo"] == tipo)["dados"]
 
-    def pedir(self, sessao: Sessao, texto: str = "Guarde que gosto de café") -> tuple[dict, int]:
-        """Envia a mensagem e espera a confirmação pedida. Devolve (dados do pedido, último seq)."""
+    def pedir(self, sessao: Sessao, texto: str = "Guarde que gosto de café",
+              maduro: bool = True) -> tuple[dict, int]:
+        """Envia a mensagem e espera a confirmação pedida. Devolve (dados do pedido, último seq).
+
+        Com `maduro`, o relógio anda 1 s depois que o cartão aparece: aprovação que chega antes de 0,7 s
+        não vale (é o segundo clique de um clique duplo), e a pessoa de verdade leva mais que isso para ler.
+        """
         sessao.enviar(texto)
         eventos = self.ate_tipo(sessao, "confirmacao_pedida")
+        if maduro:
+            self.relogio.t += 1.0
         return self.achar(eventos, "confirmacao_pedida"), eventos[-1]["seq"]
 
     def fatos_de(self, sessao: Sessao, chave: str) -> list[dict]:
@@ -220,6 +228,51 @@ class TestConfirmacao(BaseSessao):
         self.fim(s, seq)
         self.assertFalse(s.confirmar(pedido["id"], True))
         self.assertEqual(len(self.fatos_de(s, "cafe")), 1)
+
+    def test_aprovar_cedo_demais_nao_vale(self):
+        s = self.criar([resposta_ferramenta("lembrar_fato", LEMBRAR_CAFE), resposta_texto("Guardado.")])
+        inicio = self.relogio.t
+        pedido, seq = self.pedir(s, maduro=False)
+        self.relogio.t = inicio + 0.69
+        self.assertFalse(s.confirmar(pedido["id"], True))         # segundo clique de um clique duplo
+        self.assertEqual(s.estado()["pendente"], pedido)            # o pedido continua aberto
+        self.assertEqual(self.fatos_de(s, "cafe"), [])
+        self.relogio.t = inicio + 0.7
+        self.assertTrue(s.confirmar(pedido["id"], True))
+        eventos = self.fim(s, seq)
+        self.assertEqual(self.achar(eventos, "confirmacao_resolvida")["resultado"], "aprovada")
+        self.assertEqual(len(self.fatos_de(s, "cafe")), 1)
+
+    def test_recusar_vale_na_hora(self):
+        s = self.criar([resposta_ferramenta("lembrar_fato", LEMBRAR_CAFE), resposta_texto("Recusado.")])
+        pedido, seq = self.pedir(s, maduro=False)
+        self.assertTrue(s.confirmar(pedido["id"], False))
+        eventos = self.fim(s, seq)
+        self.assertEqual(self.achar(eventos, "confirmacao_resolvida")["resultado"], "recusada")
+        self.assertEqual(self.fatos_de(s, "cafe"), [])
+
+    def test_troca_antes_de_o_cartao_existir_recusa(self):
+        trocas = {"simulacao": lambda s: s.definir_simulacao(True), "modo": lambda s: s.definir_modo("observar")}
+        for nome, trocar in trocas.items():
+            with self.subTest(troca=nome):
+                raiz = self.base / f"raiz_janela_{nome}"
+                raiz.mkdir()
+                s = self.criar([resposta_ferramenta("lembrar_fato", LEMBRAR_CAFE), resposta_texto("Ok.")], raiz=raiz)
+                original = s.portao._confirmar
+
+                def no_meio(pedido, s=s, trocar=trocar, original=original):
+                    trocar(s)                     # chega depois de o portão montar o pedido, antes da pendência
+                    return original(pedido)
+
+                s.portao._confirmar = no_meio
+                s.enviar("guarde")
+                vistos = self.ate(s, lambda ev: any(e["tipo"] in ("confirmacao_pedida", "tarefa_fim") for e in ev))
+                self.assertNotIn("confirmacao_pedida", self.tipos(vistos))
+                eventos = self.fim(s)
+                self.assertNotIn("confirmacao_pedida", self.tipos(eventos))
+                self.assertFalse(self.achar(eventos, "ferramenta_fim")["ok"])
+                self.assertEqual(self.fatos_de(s, "cafe"), [])
+                s.encerrar()
 
     def test_confirmacao_desconhecida(self):
         s = self.criar([resposta_ferramenta("lembrar_fato", LEMBRAR_CAFE), resposta_texto("Recusado.")])
@@ -440,6 +493,67 @@ class TestEventos(BaseSessao):
         self.assertEqual(r["seq"], 2)
 
 
+class TestErrosEngolidos(BaseSessao):
+    """Erro que a sessão engole para não derrubar a tarefa vira um aviso curto, sem o texto da exceção."""
+
+    @staticmethod
+    def avisos(eventos: list[dict]) -> list[str]:
+        return [e["dados"]["texto"] for e in eventos if e["tipo"] == "aviso"]
+
+    def test_falha_ao_atualizar_o_estado_vira_aviso(self):
+        s = self.criar([resposta_ferramenta("lembrar_fato", LEMBRAR_CAFE), resposta_texto("Guardado.")])
+
+        def quebra():
+            raise RuntimeError("detalhe-interno")
+
+        s._sempre_mudou = quebra
+        pedido, seq = self.pedir(s)
+        self.assertTrue(s.confirmar(pedido["id"], True))
+        eventos = self.fim(s, seq)
+        self.assertEqual(self.avisos(eventos), ["Não consegui atualizar o estado da tela."])
+        self.assertNotIn("detalhe-interno", json.dumps(eventos, ensure_ascii=False))
+
+    def test_falha_ao_cancelar_o_reinicio_vira_aviso(self):
+        s = self.criar([])
+
+        class EnergiaQuebrada:
+            def cancelar(self):
+                raise RuntimeError("detalhe-interno")
+
+            def segundos_restantes(self):
+                return None
+
+        s._energia = EnergiaQuebrada()
+        self.assertEqual(s.parar(), {"parado": True, "reinicio_cancelado": False})
+        eventos = s.eventos(0, 0)["eventos"]
+        self.assertEqual(self.avisos(eventos), ["Não consegui cancelar o reinício ou desligamento."])
+        self.assertNotIn("detalhe-interno", json.dumps(eventos, ensure_ascii=False))
+
+    def test_custo_que_nao_soma_vira_aviso(self):
+        s = self.criar([])
+        s._emitir_do_laco(Evento("custo", {"usd": "não é número"}))
+        eventos = s.eventos(0, 0)["eventos"]
+        self.assertEqual(self.tipos(eventos), ["custo", "aviso"])
+        self.assertEqual(self.avisos(eventos), ["Não consegui somar o custo desta resposta ao gasto da sessão."])
+
+    def test_falha_no_fim_da_thread_vira_aviso(self):
+        s = self.criar([resposta_texto("Oi.")])
+        original = s._fim_da_tarefa
+
+        def quebra(_tarefa_id):
+            raise RuntimeError("detalhe-interno")
+
+        s._fim_da_tarefa = quebra
+        s.enviar("oi")
+        eventos = self.ate(s, lambda ev: len(self.avisos(ev)) >= 2)
+        self.assertEqual(self.avisos(eventos), ["Não consegui atualizar o estado da tela.",
+                                                "Não consegui encerrar a tarefa direito."])
+        self.assertNotIn("detalhe-interno", json.dumps(eventos, ensure_ascii=False))
+        s._thread.join(5)
+        s._fim_da_tarefa = original
+        original(s._tarefa_em_curso)
+
+
 class TestEstado(BaseSessao):
     def test_estado(self):
         s = self.criar([])
@@ -533,6 +647,7 @@ class TestMemoria(BaseSessao):
         vistos = self.ate_tipo(s, "confirmacao_pedida", seq)
         pedido = self.achar(vistos, "confirmacao_pedida")
         self.assertNotIn(CHAVE_FALSA, pedido["frase"])
+        self.relogio.t += 1.0
         self.assertTrue(s.confirmar(pedido["id"], True))
         eventos = vistos + self.fim(s, vistos[-1]["seq"])
         fatos = {f["chave"]: f["valor"] for f in s.memoria_visao()["fatos"]}

@@ -214,6 +214,34 @@ class TestLembrarECorrigir(Base):
         self.assertEqual(self.memoria.fato("cafe")["valor"], "Bistrô")
         self.assertEqual(r["saida"], {"chave": "cafe", "antes": "Ostradamus", "depois": "Bistrô"})
 
+    def test_corrigir_abrevia_so_o_valor_antigo(self):
+        antigo, novo = "a" * 300, "b" * 500
+        self.memoria.lembrar("cafe", antigo, "teste")
+        r = self.rodar("corrigir_fato", {"chave": "cafe", "valor": novo})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.confirmar.pedidos[0].frase,
+                         f'Corrigir na memória: cafe — de "{"a" * 120}…" para "{novo}"')
+        self.assertEqual(self.memoria.fato("cafe")["valor"], novo)
+
+    def test_corrigir_valor_antigo_de_120_nao_abrevia(self):
+        self.memoria.lembrar("cafe", "a" * 120, "teste")
+        self.rodar("corrigir_fato", {"chave": "cafe", "valor": "Bistrô"})
+        self.assertEqual(self.confirmar.pedidos[0].frase,
+                         f'Corrigir na memória: cafe — de "{"a" * 120}" para "Bistrô"')
+
+    def test_corrigir_no_pior_caso_cabe_inteiro_no_cartao(self):
+        chave = "k" * 80
+        self.memoria.lembrar(chave, "a" * 500, "teste")
+        r = self.rodar("corrigir_fato", {"chave": chave, "valor": "b" * 500})
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(self.confirmar.pedidos[0].frase.endswith(f'para "{"b" * 500}"'))
+
+    def test_lembrar_nunca_abrevia_o_valor(self):
+        chave, valor = "k" * 80, "v" * 500
+        r = self.rodar("lembrar_fato", {"chave": chave, "valor": valor})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.confirmar.pedidos[0].frase, f'Guardar na memória: {chave} = "{valor}"')
+
     def test_corrigir_chave_ausente(self):
         r = self.rodar("corrigir_fato", {"chave": "cafe", "valor": "Bistrô"})
         self.assertEqual(self.confirmar.pedidos[0].frase,
@@ -312,6 +340,35 @@ class TestEsquecer(Base):
         self.rodar("esquecer", {"tipo": "fato", "chave": "cafe"})
         self.assertEqual(self.confirmar.pedidos[0].frase,
                          'APAGAR da memória, sem volta: o fato cafe = "Ostradamus"')
+
+    def test_esquecer_abrevia_o_valor_guardado(self):
+        self.memoria.lembrar("cafe", "c" * 300, "teste")
+        r = self.rodar("esquecer", {"tipo": "fato", "chave": "cafe"})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.confirmar.pedidos[0].frase,
+                         f'APAGAR da memória, sem volta: o fato cafe = "{"c" * 120}…"')
+
+    def test_esquecer_fato_cita_os_resumos(self):
+        self.memoria.lembrar("cafe", "Ostradamus", "teste")
+        self.fala("fui ao Ostradamus")
+        self.memoria.gravar_resumo(1, 2, "ele gosta do Ostradamus")
+        self.memoria.gravar_resumo(1, 2, "OSTRADAMUS de novo")
+        self.memoria.gravar_resumo(1, 2, "falamos do tempo")
+        r = self.rodar("esquecer", {"tipo": "fato", "chave": "cafe"})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.confirmar.pedidos[0].frase,
+                         'APAGAR da memória, sem volta: o fato cafe = "Ostradamus" '
+                         'e 1 falas que citam esse valor e 2 resumos')
+        self.assertIn("Apagar da memória (fato): 1 fatos, 1 falas, 2 resumos", self.auditoria.texto())
+        self.assertEqual(r["saida"], {"fatos": 1, "falas": 1, "resumos": 2})
+        self.assertEqual(self.memoria.contagens()["resumos"], 1)
+
+    def test_esquecer_fato_com_resumo_e_sem_fala(self):
+        self.memoria.lembrar("cafe", "Ostradamus", "teste")
+        self.memoria.gravar_resumo(1, 2, "ele gosta do Ostradamus")
+        self.rodar("esquecer", {"tipo": "fato", "chave": "cafe"})
+        self.assertEqual(self.confirmar.pedidos[0].frase,
+                         'APAGAR da memória, sem volta: o fato cafe = "Ostradamus" e 1 resumos')
 
     def test_esquecer_fala_mostra_data_e_texto(self):
         i = self.fala("Marquei o dentista para sexta", quando="2026-10-14 09:30:00")
@@ -427,10 +484,13 @@ class TestExportarECopia(Base):
         self.assertRegex(r["saida"]["copia"], r"^\d{4}-\d{2}-\d{2}_\d{6}$")
         self.assertEqual(r["saida"]["contagens"], {"fatos": 2, "falas": 1, "resumos": 0})
 
-    def test_exportar_e_amarelo_com_alvo_qualquer_e_pode_ser_liberado(self):
+    def test_exportar_e_amarelo_sem_sempre(self):
         self.confirmar.resposta = lambda p: Decisao(p.id, True, sempre=True)
         self.assertTrue(self.rodar("exportar_memoria", {})["ok"])
-        self.assertTrue(self.sempre.tem("exportar_memoria", "qualquer"))
+        self.assertIs(self.confirmar.pedidos[0].permite_sempre, False)
+        self.assertEqual(self.sempre.listar(), [])
+        self.rodar("exportar_memoria", {})
+        self.assertEqual(len(self.confirmar.pedidos), 2)              # a segunda exportação pergunta de novo
 
     def test_exportar_recusado_nao_grava(self):
         self.recusar_tudo()

@@ -18,7 +18,7 @@ MODO_OBSERVAR = "observar"
 
 _PREFIXO_SIMULACAO = "[SIMULAÇÃO] "
 _SAIDA_SIMULADA = "SIMULAÇÃO: nada foi feito de verdade"
-_LIMITE_FRASE = 600
+_LIMITE_FRASE = 800
 _LIMITE_MOTIVO = 300
 _NOME_VALIDO = re.compile(r"^[a-z_]{3,40}$")
 
@@ -28,10 +28,15 @@ _MOTIVO_PARADO = "parado pela pessoa"
 _MOTIVO_OBSERVAR = "modo observar: só leitura"
 _MOTIVO_SEM_LOG = "não foi possível gravar o log; ação cancelada"
 _MOTIVO_PRAZO = "tempo esgotado"
+_MOTIVO_FRASE_LONGA = "argumentos inválidos: a frase de confirmação ficaria longa demais"
 _PROBLEMA_SEM_LOG = "o log de resultado falhou"
 _PROBLEMA_SEM_SEMPRE = "a liberação «sempre» não foi gravada"
 _PREFIXO_AVISO = "ação feita, mas "
 _TEXTO_OCULTO = "[texto oculto]"
+
+
+class _FraseLonga(Exception):
+    """A frase limpa passou de _LIMITE_FRASE: o portão recusa em vez de cortar o que a pessoa leria."""
 
 
 @dataclass(frozen=True)
@@ -188,11 +193,11 @@ class Portao:
         return modo != MODO_SUPERVISIONADO
 
     def _motivo_de_excecao(self, erro: Exception) -> str:
-        return self._m(limpar_texto(f"{type(erro).__name__}: {erro}", _LIMITE_MOTIVO))
+        return limpar_texto(self._m(f"{type(erro).__name__}: {erro}"), _LIMITE_MOTIVO)
 
     def _recusar(self, tarefa: str, nome: str, motivo: str, frase: str, motivo_log: str | None = None) -> dict:
         self._gravar({"fase": "recusa", "tarefa": tarefa, "ferramenta": nome,
-                      "motivo": motivo if motivo_log is None else motivo_log})
+                      "motivo": limpar_texto(self._m(motivo if motivo_log is None else motivo_log), _LIMITE_MOTIVO)})
         return {"ok": False, "motivo": self._m(motivo), "frase": frase}
 
     # ----- execução -----
@@ -205,7 +210,7 @@ class Portao:
 
     def _rodar(self, nome, args, tarefa_id) -> dict:
         tarefa = limpar_texto(str(tarefa_id), 100)
-        nome_limpo = limpar_texto(str(nome), 100)
+        nome_limpo = limpar_texto(self._m(str(nome)), 100)
 
         # 1. A ferramenta existe?
         with self._trava:
@@ -236,10 +241,12 @@ class Portao:
         try:
             frase = self._limpar_frase(f.frase(c_frase))
             frase_log = self._limpar_frase(f.frase_log(c_log)) if f.frase_log is not None else None
+        except _FraseLonga:
+            return self._recusar(tarefa, f.nome, _MOTIVO_FRASE_LONGA, "")
         except Exception as erro:
             texto = str(erro) if isinstance(erro, ValueError) else f"{type(erro).__name__}: {erro}"
             # Com frase_log, o texto da exceção pode trazer o que ela deixa de fora: o log não o recebe.
-            return self._recusar(tarefa, f.nome, "argumentos inválidos: " + limpar_texto(texto, _LIMITE_MOTIVO), "",
+            return self._recusar(tarefa, f.nome, "argumentos inválidos: " + limpar_texto(self._m(texto), _LIMITE_MOTIVO), "",
                                  motivo_log="argumentos inválidos" if f.frase_log is not None else None)
         if simular:
             frase = _PREFIXO_SIMULACAO + frase
@@ -285,17 +292,19 @@ class Portao:
             except Exception:
                 decisao = None
             motivo_recusa = None
-            if (not isinstance(decisao, Decisao) or decisao.pedido_id != pedido.id
-                    or not decisao.aprovado):
-                decisao_rotulo, motivo_recusa = "recusada", _MOTIVO_NAO_CONFIRMOU
+            # A parada e o prazo vêm antes: quem derruba o cartão devolve aprovado False, e o log tem de
+            # dizer o que de fato aconteceu.
+            if self._parado.is_set():
+                decisao_rotulo, motivo_recusa = "parada", _MOTIVO_PARADO
             elif self._relogio() > pedido.vence_em:
                 decisao_rotulo, motivo_recusa = "vencida", _MOTIVO_VENCIDA
-            elif self._parado.is_set():
-                decisao_rotulo, motivo_recusa = "parada", _MOTIVO_PARADO
+            elif (not isinstance(decisao, Decisao) or decisao.pedido_id != pedido.id
+                    or decisao.aprovado is not True):
+                decisao_rotulo, motivo_recusa = "recusada", _MOTIVO_NAO_CONFIRMOU
             elif f.risco != Risco.VERDE and self._modo_barra(self.modo):
                 decisao_rotulo, motivo_recusa = "recusada", _MOTIVO_OBSERVAR
             else:
-                sempre_pedido = bool(decisao.sempre)
+                sempre_pedido = decisao.sempre is True
 
             # 10. Decisão no log.
             gravou = self._gravar({"fase": "decisao", "id": id_, "ferramenta": f.nome,
@@ -357,7 +366,11 @@ class Portao:
         return retorno
 
     def _limpar_frase(self, frase) -> str:
-        return self._m(limpar_texto(str(frase), _LIMITE_FRASE))
+        # Mascara antes de medir: um segredo cortado ao meio não casaria mais com a máscara.
+        limpa = limpar_texto(self._m(str(frase)))
+        if len(limpa) > _LIMITE_FRASE:
+            raise _FraseLonga()
+        return limpa
 
     def _liberado_por_sempre(self, ferramenta: str, alvo: str, tarefa: str) -> bool:
         with self._trava:

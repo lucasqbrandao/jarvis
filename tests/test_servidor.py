@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from jarvis import servidor
 from jarvis.servidor import CABECALHOS_SEGUROS, LIMITE_CORPO, criar_servidor
@@ -565,6 +566,17 @@ class TestServidorRotas(BaseServidor):
         self.sessao.erros["parar"] = RuntimeError("segredo-interno")
         status, _, dados = self.post("/api/parar", {})
         self.assertEqual((status, self.json_de(dados)), (500, {"erro": "erro interno"}))
+
+    def test_erro_fora_das_rotas_e_500_json_sem_stderr(self):
+        saida = io.StringIO()
+        with contextlib.redirect_stderr(saida):
+            with mock.patch.object(servidor._Manipulador, "_host_ok", side_effect=RuntimeError("segredo-interno")):
+                status, resposta, dados = self.get("/api/estado")
+        self.assertEqual(status, 500)
+        self.assertEqual(self.json_de(dados), {"erro": "erro interno"})
+        self.assertNotIn(b"segredo-interno", dados)
+        self.checar_cabecalhos(resposta)
+        self.assertEqual(saida.getvalue(), "")
 
     def test_resposta_que_nao_vira_json_e_erro_interno(self):
         self.sessao.retornos["estado"] = {"x": object()}

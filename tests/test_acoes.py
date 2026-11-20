@@ -601,6 +601,28 @@ class TestEnergia(ComPortao):
         self.assertEqual(f.risco, Risco.VERMELHO)
         self.assertIsNone(f.alvo)
 
+    def test_energia_frase_com_muitos_programas_cabe_no_cartao(self):
+        # o portão recusa frase acima de 800: a lista é limitada a 15 nomes e diz quantos ficaram de fora
+        janelas = [jan(id=i, app=f"programa-numero-{i:03d}.exe") for i in range(1, 61)] + [jan(id=99, app="")]
+        frase = self.ferramenta(self.estado(), WinFalso(janelas=janelas)).frase({"acao": "desligar"})
+        self.assertLessEqual(len(frase), 800)
+        self.assertIn("se perde: programa-numero-001.exe, ", frase)
+        self.assertIn("programa-numero-015.exe", frase)
+        self.assertNotIn("programa-numero-016.exe", frase)
+        self.assertTrue(frase.endswith(", mais 45 programas, outros programas não identificados"), frase[-80:])
+
+    def test_energia_frase_um_programa_a_mais_no_singular(self):
+        janelas = [jan(id=i, app=f"p{i:02d}.exe") for i in range(1, 17)]
+        frase = self.ferramenta(self.estado(), WinFalso(janelas=janelas)).frase({"acao": "reiniciar"})
+        self.assertTrue(frase.endswith("p15.exe, mais 1 programa"), frase[-40:])
+
+    def test_energia_frase_abrevia_nome_comprido(self):
+        janelas = [jan(id=i, app=chr(96 + i) * 200 + ".exe") for i in range(1, 16)]
+        frase = self.ferramenta(self.estado(), WinFalso(janelas=janelas)).frase({"acao": "reiniciar"})
+        self.assertLessEqual(len(frase), 800)
+        self.assertIn("a" * 28 + "…, ", frase)
+        self.assertNotIn("a" * 29, frase)
+
     def test_energia_frase_sem_janela_aberta(self):
         f = self.ferramenta(self.estado(), WinFalso())
         self.assertTrue(f.frase({"acao": "desligar"}).endswith("nenhum programa com janela aberta"))

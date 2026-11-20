@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from importlib import metadata
 from pathlib import Path
 
@@ -41,7 +41,7 @@ PREFIXO_DA_CHAVE = "sk-ant-"
 MIN_CARACTERES_DA_CHAVE = 40
 MAX_TOKENS_DIGA_OI = 1024
 ESFORCO_DIGA_OI = "low"
-TAREFA_DIGA_OI = "diga-oi"
+TAREFA_DIGA_OI = "diga-oi"                              # a tarefa leva a data: o teto da tarefa vale por dia
 PEDIDO_DIGA_OI = "Diga apenas: oi"
 SISTEMA_DIGA_OI = "Você é o Jarvis, assistente pessoal. Responda em português do Brasil."
 
@@ -159,7 +159,7 @@ def _iniciar(args: argparse.Namespace, amb: _Ambiente) -> int:
         _dizer("A porta precisa estar entre 0 e 65535.")
         return 2
     if args.cerebro_teste:
-        cerebro, resumo, nome = CerebroDemonstracao(), CerebroDemonstracao(), "demonstracao"
+        cerebro, resumo, nome = CerebroDemonstracao(), None, "demonstracao"     # sem resumo de mentira na memória
         config = dataclasses.replace(config, simulacao=True)
     else:
         chave = _exigir_chave(amb)
@@ -278,7 +278,7 @@ def _diga_oi(amb: _Ambiente) -> int:
             config.modelo, bytes_do_pedido(mensagens=mensagens, ferramentas=[], sistema=SISTEMA_DIGA_OI),
             MAX_TOKENS_DIGA_OI)
         try:
-            reserva = gasto.reservar(TAREFA_DIGA_OI, reserva_usd)
+            reserva = gasto.reservar(f"{TAREFA_DIGA_OI}-{date.today().isoformat()}", reserva_usd)
         except TetoAtingido as teto:
             _dizer(str(teto))
             return 1

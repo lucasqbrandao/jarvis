@@ -30,6 +30,16 @@ FRASE_BUSCAR = "o que eu te disse sobre café?"
 CONFIRMA_LEMBRAR = 'Guardar na memória: meu_cafe_favorito = "Ostradamus"'
 
 
+class RelogioAdiantavel:
+    """O relógio de verdade, que o teste pode adiantar: a pessoa leva mais de 0,7 s para ler um cartão."""
+
+    def __init__(self):
+        self.adiantado = 0.0
+
+    def __call__(self) -> float:
+        return time.monotonic() + self.adiantado
+
+
 class CerebroTrocavel:
     """Deixa o teste trocar quem pensa sem remontar a sessão."""
 
@@ -46,9 +56,10 @@ class Pilha:
     def __init__(self, raiz: Path, perfil: Path, config: Config):
         self.comandos: list[list[str]] = []
         self.cerebro = CerebroTrocavel(CerebroDemonstracao())
+        self.relogio = RelogioAdiantavel()
         self.sessao = montar_sessao(
             Caminhos.de(raiz), config, cerebro=self.cerebro, cerebro_resumo=None, win=WinFalso(), perfil=perfil,
-            nome_do_cerebro="demonstracao", executar_comando=self._executar_comando)
+            nome_do_cerebro="demonstracao", executar_comando=self._executar_comando, relogio=self.relogio)
         self.servidor = criar_servidor(self.sessao, token=TOKEN, pasta_web=WEB, porta=0, espera_eventos_s=0.3)
         self.porta = self.servidor.server_address[1]
         self.fio = threading.Thread(target=self.servidor.serve_forever, kwargs={"poll_interval": 0.05},
@@ -94,6 +105,12 @@ class Pilha:
         assert status == 200, (caminho, status, bruto)
         return json.loads(bruto)
 
+    def confirmar(self, pedido: dict, aprovado: bool) -> dict:
+        """Responde ao cartão como a pessoa: lê antes de aprovar (o relógio da sessão anda 1 s)."""
+        if aprovado:
+            self.relogio.adiantado += 1.0
+        return self.post("/api/confirmar", {"id": pedido["dados"]["id"], "aprovado": aprovado, "sempre": False})
+
     # ----- eventos -----
 
     def enviar(self, texto: str) -> str:
@@ -134,7 +151,7 @@ class Pilha:
         """A frase 2 inteira: pede, confirma e espera o fim."""
         self.enviar(FRASE_LEMBRAR)
         pedido = self.ate(self.do_tipo("confirmacao_pedida"))
-        self.post("/api/confirmar", {"id": pedido["dados"]["id"], "aprovado": True, "sempre": False})
+        self.confirmar(pedido, True)
         self.ate(self.do_tipo("ferramenta_fim", ok=True))
         self.fim_da_tarefa()
 
@@ -203,7 +220,7 @@ class TestAceitacao(BaseAceitacao):
         self.assertEqual(pedido["dados"]["ferramenta"], "lembrar_fato")
         self.assertEqual(pedido["dados"]["risco"], "A")
         self.assertNotIn("meu_cafe_favorito", p.fatos())          # ainda não gravou: falta a confirmação
-        self.assertTrue(p.post("/api/confirmar", {"id": pedido["dados"]["id"], "aprovado": True, "sempre": False})["ok"])
+        self.assertTrue(p.confirmar(pedido, True)["ok"])
         fim = p.ate(p.do_tipo("ferramenta_fim", ok=True))
         self.assertEqual(fim["dados"]["nome"], "lembrar_fato")
         self.assertEqual(fim["dados"]["frase"], CONFIRMA_LEMBRAR)
@@ -247,6 +264,8 @@ class TestAceitacao(BaseAceitacao):
         self.assertNotIn("meu_cafe_favorito", p.fatos())
         fins = [e for e in p.eventos if e["seq"] > p.base and e["tipo"] == "ferramenta_fim"]
         self.assertTrue(all(e["dados"]["ok"] is False for e in fins))        # nenhuma ferramenta rodou de verdade
+        decisoes = [a["decisao"] for a in p.get("/api/hoje")["acoes"] if a.get("fase") == "decisao"]
+        self.assertEqual(decisoes, ["parada"])                               # o log diz o que aconteceu
 
     def test_esquecer_de_ponta_a_ponta(self):
         p = self.pilha
@@ -260,7 +279,7 @@ class TestAceitacao(BaseAceitacao):
         self.assertIn('meu_cafe_favorito = "Ostradamus"', frase)
         self.assertIn("falas que citam", frase)                              # as falas que citam o valor vão junto
         self.assertIn("meu_cafe_favorito", p.fatos())                         # ainda está lá: falta confirmar
-        p.post("/api/confirmar", {"id": pedido["dados"]["id"], "aprovado": True, "sempre": False})
+        p.confirmar(pedido, True)
         p.ate(p.do_tipo("ferramenta_fim", ok=True))
         aviso = p.ate(p.do_tipo("aviso"))
         self.assertIn("página nova", aviso["dados"]["texto"])
@@ -282,7 +301,7 @@ class TestAceitacao(BaseAceitacao):
         self.assertIn("REINICIAR", pedido["dados"]["frase"])
         self.assertIn("60 segundos", pedido["dados"]["frase"])
         self.assertFalse(pedido["dados"]["simulacao"])
-        p.post("/api/confirmar", {"id": pedido["dados"]["id"], "aprovado": False, "sempre": False})
+        p.confirmar(pedido, False)
         resolvida = p.ate(p.do_tipo("confirmacao_resolvida"))
         self.assertEqual(resolvida["dados"]["resultado"], "recusada")
         fim = p.ate(p.do_tipo("ferramenta_fim"))
@@ -301,7 +320,7 @@ class TestAceitacao(BaseAceitacao):
         pedido = p.ate(p.do_tipo("confirmacao_pedida"))
         self.assertTrue(pedido["dados"]["simulacao"])
         self.assertIn("SIMULAÇÃO", pedido["dados"]["frase"])
-        p.post("/api/confirmar", {"id": pedido["dados"]["id"], "aprovado": True, "sempre": False})
+        p.confirmar(pedido, True)
         fim = p.ate(p.do_tipo("ferramenta_fim"))
         self.assertTrue(fim["dados"]["ok"])
         self.assertEqual(fim["dados"]["resumo"], "simulado")

@@ -171,7 +171,8 @@ class TestPagina(unittest.TestCase):
             "Código de acesso inválido. Feche esta janela e abra o Jarvis de "
             "novo.",
             "O que você fez hoje?",
-            "Reinício cancelado.",
+            "Reinício ou desligamento cancelado.",
+            "Não consegui cancelar. Aperte Win+R e rode: shutdown /a",
             "Parado.",
         ):
             self.assertIn(frase, conjunto, frase)
@@ -255,6 +256,92 @@ console.log(JSON.stringify({risco: risco,
         self.assertEqual(dados["situacoes"], [
             "simulado", "ok", "ok", "recusado", "recusado", "recusado",
             "parado", "parado", "erro", "erro", "erro", "ok"])
+
+    # --- correções da onda final ---------------------------------------------
+
+    def _rodar_no_node(self, nomes, programa):
+        js = ler("app.js")
+        trechos = []
+        for nome in nomes:
+            achado = re.search(r"(?ms)^function %s\(.*?^\}" % nome, js)
+            self.assertIsNotNone(achado, nome)
+            trechos.append(achado.group(0))
+        saida = subprocess.run([shutil.which("node"), "-e", "\n".join(trechos) + "\n" + programa],
+                               capture_output=True, text=True, shell=False,
+                               check=True, encoding="utf-8").stdout
+        return json.loads(saida)
+
+    @staticmethod
+    def _funcao_interna(nome):
+        """O corpo de uma função de dentro do IIFE (indentada com dois espaços)."""
+        achado = re.search(r"(?ms)^  (?:async )?function %s\(.*?^  \}" % nome, ler("app.js"))
+        return achado.group(0) if achado else ""
+
+    @unittest.skipUnless(shutil.which("node"), "node não está no PATH")
+    def test_risco_desconhecido_cai_em_vermelho(self):
+        dados = self._rodar_no_node(["palavraDoRisco"], """
+console.log(JSON.stringify([palavraDoRisco('X'), palavraDoRisco(undefined), palavraDoRisco(''),
+                            palavraDoRisco('A'), palavraDoRisco('V'), palavraDoRisco('R')]));
+""")
+        self.assertEqual(dados, ["vermelho", "vermelho", "vermelho", "amarelo", "verde", "vermelho"])
+
+    @unittest.skipUnless(shutil.which("node"), "node não está no PATH")
+    def test_pedido_de_parada_digitado(self):
+        casos = {
+            "Para tudo": True, "para": True, "PARE!": True, "Pare tudo.": True, "parar": True,
+            "  para tudo  ": True, "Pára": True, "para tudo!!!": True, "para?": True, "pare  tudo": True,
+            "para o carro": False, "parabéns": False, "não para": False, "": False, "pare de falar": False,
+            "tudo": False, "para tudo e me diga": False,
+        }
+        dados = self._rodar_no_node(["ehPedidoDeParada"], "const casos = %s;\n"
+                                    "console.log(JSON.stringify(casos.map(ehPedidoDeParada)));"
+                                    % json.dumps(list(casos), ensure_ascii=False))
+        self.assertEqual(dict(zip(casos, dados)), casos)
+
+    def test_funcao_de_parada_no_escopo_do_script(self):
+        self.assertRegex(ler("app.js"), r"(?m)^function ehPedidoDeParada\(")
+
+    def test_enviar_mensagem_de_parada_chama_parar(self):
+        corpo = self._funcao_interna("enviarMensagem")
+        self.assertIn("ehPedidoDeParada(texto)", corpo)
+        self.assertLess(corpo.index("ehPedidoDeParada(texto)"), corpo.index("/api/mensagem"))
+        trecho = corpo[corpo.index("ehPedidoDeParada(texto)"):corpo.index("/api/mensagem")]
+        self.assertIn("parar()", trecho)
+
+    def test_cartao_novo_espera_antes_de_confirmar(self):
+        js = ler("app.js")
+        self.assertRegex(js, r"var ESPERA_CONFIRMAR_MS = 1000;")
+        abrir = self._funcao_interna("abrirCartao")
+        self.assertIn("cartao.confirmar.disabled = true;", abrir)
+        self.assertIn("cartao.recusar.disabled = false;", abrir)          # recusar vale na hora
+        espera = re.search(r"(?s)setTimeout\(function \(\) \{(.*?)\}, ESPERA_CONFIRMAR_MS\);", abrir)
+        self.assertIsNotNone(espera, "Confirmar só é habilitado depois da espera")
+        self.assertIn("cartaoAberto.id === ", espera.group(1))            # não habilita um cartão já trocado
+        self.assertIn("cartao.confirmar.disabled = false;", espera.group(1))
+        fora_da_espera = abrir.replace(espera.group(0), "")
+        self.assertNotIn("cartao.confirmar.disabled = false;", fora_da_espera)
+        responder = self._funcao_interna("responderCartao")
+        self.assertRegex(responder, r"aprovado && Date\.now\(\) < cartaoAberto\.prontoEm")
+
+    def test_resposta_nao_ok_ao_confirmar_devolve_os_botoes(self):
+        responder = self._funcao_interna("responderCartao")
+        ramo = re.search(r"(?s)if \(!r\.ok && r\.status !== 401\) \{(.*?)\n      \}", responder)
+        self.assertIsNotNone(ramo)
+        self.assertIn("linhaDeSistema('erro'", ramo.group(1))
+        self.assertIn("cartao.recusar.disabled = false;", ramo.group(1))
+        self.assertIn("cartao.confirmar.disabled = ", ramo.group(1))
+
+    def test_parar_so_diz_cancelado_quando_o_servidor_confirma(self):
+        js = ler("app.js")
+        corpo = self._funcao_interna("parar")
+        self.assertIn("reinicio_cancelado === true", corpo)
+        self.assertIn("'Reinício ou desligamento cancelado.'", corpo)
+        self.assertIn("'Não consegui cancelar. Aperte Win+R e rode: shutdown /a'", corpo)
+        self.assertNotIn("'Reinício cancelado.'", js)
+
+    def test_caixa_de_mensagem_aceita_o_que_o_servidor_aceita(self):
+        entrada = [a for _, a in analisar_html() if a.get("id") == "entrada"][0]
+        self.assertEqual(entrada.get("maxlength"), "4000")
 
 
 if __name__ == "__main__":

@@ -125,7 +125,7 @@ servidor ──► laço do agente ──► cérebro (API da Anthropic, pela in
 **Padrões da API que o laço adota** (palpites meus, da documentação de hoje)
 - Pensamento adaptativo, com o esforço definido na configuração.
 - As instruções e a lista de ferramentas ficam no começo do pedido e não mudam, para o cache valer; a data e as lembranças entram depois. O cache só vale a partir de 512 tokens.
-- Quando o modelo recusa um pedido, o Jarvis mostra uma mensagem clara e não trava. A reserva automática da API para recusas é um recurso beta: entra ligada e pode ser desligada na configuração.
+- Quando o modelo recusa um pedido, o Jarvis mostra uma mensagem clara e não trava. A reserva automática da API para recusas é um recurso beta: entra ligada e pode ser desligada na configuração. *(Substituído depois da aprovação: fica fora da v1. Ver seção 15.)*
 
 **Modelos** (a escolha de quem conversa e age é dele; ver seção 13)
 
@@ -364,3 +364,10 @@ São minhas, tomadas em 2026-11-20 para cumprir o pedido dele de seguir sem para
 | **A reserva de gasto antes de cada pedido conta 1 token por byte do pedido**, mais o máximo de saída | É um teto que nunca erra para menos | Perto do teto, um pedido que caberia pode ser barrado | Fase 1 com ele |
 | **O modo simulação não barra as ferramentas verdes** | Elas só leem | Nenhum efeito no computador; a leitura ainda vai ao modelo | Fase 4 com ele |
 | **"Abrir app" só aceita programas `.exe` comuns, pelo caminho completo** | É a forma que não passa por interpretador de comandos | Apps da Loja da Microsoft ficam de fora da v1 | Fase 4 com ele |
+| **A reserva automática da API para recusas fica fora da v1.** O desenho dizia que ela entrava ligada | Com ela ligada, a conta de gasto pode passar do teto: a tentativa recusada é cobrada à parte, o modelo de reserva custa mais, e a API segue usando-o por cerca de uma hora. Nada disso dá para testar sem a chave | Um pedido que o modelo recusar fica recusado, com mensagem clara | Fase 1 com ele |
+| **"Sempre" vale por fato e por arranjo.** Em lembrar e corrigir, vale para aquela chave; em organizar janelas, para aquele arranjo com aqueles programas | O desenho exige alvo fixo. Um "sempre" genérico deixaria um texto injetado gravar qualquer fato sem cartão | Mais cliques de confirmação | Fase 2 com ele |
+| **Esquecer um fato leva junto as falas que citam o valor dele**, e a conversa em andamento começa uma página nova | Sem isso, o fato "esquecido" continuaria na conversa pesquisável e voltaria como lembrança | Apaga mais do que o fato. O cartão vermelho mostra quantas falas vão junto | Fase 2 com ele |
+| **O log guarda a chave do fato, não o valor; de "esquecer", só as contagens** | O log só acrescenta: o que entra nele não sai | O log diz menos sobre o que foi gravado | Fase 2 com ele |
+| **O texto que ele digita passa pela máscara de segredos antes de ir ao modelo** | Segredo no prompt é uma das falhas listadas na seção 3 | Uma chave colada na conversa chega ao modelo mascarada | Fase 1 com ele |
+| **Uma pasta que contém um lugar negado não pode ser liberada**, conferido por um passeio de até 4 níveis e 20 mil itens | É a regra da seção 7; o limite existe para a conferência não travar | Uma pasta muito grande é recusada com aviso | Fase 3 com ele |
+| **A pasta do navegador do Jarvis pode guardar o endereço de abertura, com o código de acesso, até a sessão acabar** | Não foi possível conferir, sem abrir o navegador, se a janela anônima funciona no modo de aplicativo | O código deixa de valer quando o Jarvis fecha. Outro programa na mesma conta do Windows já estava fora do alcance (seção 7) | Fase 1 com ele |

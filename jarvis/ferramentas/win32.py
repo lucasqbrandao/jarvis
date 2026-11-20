@@ -1,7 +1,8 @@
 """Leitura do Windows por ctypes: janelas, monitores, memória, CPU, discos e processos.
 
-Só leitura. Nenhuma chamada daqui lê a linha de comando de processo algum, e o
-caminho do executável (`caminho_exe`) nunca deve ir para o modelo.
+Só leitura, com três exceções que mexem em janelas: `mover`, `restaurar` e
+`trazer_para_frente`. Nenhuma chamada daqui lê a linha de comando de processo algum,
+e o caminho do executável (`caminho_exe`) nunca deve ir para o modelo.
 """
 from __future__ import annotations
 
@@ -20,6 +21,10 @@ _DRIVE_FIXED = 3
 _TH32CS_SNAPPROCESS = 0x2
 _MONITORINFOF_PRIMARY = 0x1
 _MONITOR_DEFAULTTONEAREST = 2
+_SWP_NOZORDER = 0x0004
+_SWP_NOACTIVATE = 0x0010
+_SW_SHOWNOACTIVATE = 4
+_SW_RESTORE = 9
 _MB = 1024 * 1024
 _GB = 1024 ** 3
 _INVALIDO = ctypes.c_void_p(-1).value
@@ -118,6 +123,13 @@ def _api() -> SimpleNamespace:
     a.GetWindowTextW = decl(u.GetWindowTextW, [vp, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int)
     a.GetWindowThreadProcessId = decl(u.GetWindowThreadProcessId, [vp, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD)
     a.IsIconic = decl(u.IsIconic, [vp], wintypes.BOOL)
+    a.IsZoomed = decl(u.IsZoomed, [vp], wintypes.BOOL)
+    a.ShowWindow = decl(u.ShowWindow, [vp, ctypes.c_int], wintypes.BOOL)
+    a.SetWindowPos = decl(
+        u.SetWindowPos, [vp, vp, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT],
+        wintypes.BOOL,
+    )
+    a.SetForegroundWindow = decl(u.SetForegroundWindow, [vp], wintypes.BOOL)
     a.GetWindowRect = decl(u.GetWindowRect, [vp, ctypes.POINTER(_RECT)], wintypes.BOOL)
     a.GetWindow = decl(u.GetWindow, [vp, wintypes.UINT], vp)
     a.GetForegroundWindow = decl(u.GetForegroundWindow, [], vp)
@@ -166,7 +178,7 @@ def _erro(mensagem: str) -> OSError:
 
 
 class Win:
-    """O Windows de verdade. Só leitura."""
+    """O Windows de verdade. Lê o estado e, só nas janelas, move, restaura e traz para a frente."""
 
     def __init__(self) -> None:
         self._a = _api()
@@ -268,6 +280,27 @@ class Win:
         if r is None:
             raise _erro("Não foi possível ler o retângulo da janela")
         return r
+
+    def mover(self, id: int, x: int, y: int, largura: int, altura: int) -> None:
+        """Muda posição e tamanho, sem trocar a ordem das janelas e sem ativar a janela."""
+        ok = self._a.SetWindowPos(
+            ctypes.c_void_p(id), None, x, y, largura, altura, _SWP_NOZORDER | _SWP_NOACTIVATE
+        )
+        if not ok:
+            raise _erro("Não foi possível mover a janela")
+
+    def restaurar(self, id: int) -> None:
+        """Tira a janela do estado minimizada ou maximizada, sem ativá-la. Não faz nada nas demais."""
+        hwnd = ctypes.c_void_p(id)
+        if self._a.IsIconic(hwnd) or self._a.IsZoomed(hwnd):
+            self._a.ShowWindow(hwnd, _SW_SHOWNOACTIVATE)
+
+    def trazer_para_frente(self, id: int) -> None:
+        """Pede ao Windows o foco para a janela. O Windows pode negar: quem chama confere com `em_foco`."""
+        hwnd = ctypes.c_void_p(id)
+        if self._a.IsIconic(hwnd):
+            self._a.ShowWindow(hwnd, _SW_RESTORE)
+        self._a.SetForegroundWindow(hwnd)
 
     # ----- monitores ---------------------------------------------------
 

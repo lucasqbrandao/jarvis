@@ -190,8 +190,9 @@ class Portao:
     def _motivo_de_excecao(self, erro: Exception) -> str:
         return self._m(limpar_texto(f"{type(erro).__name__}: {erro}", _LIMITE_MOTIVO))
 
-    def _recusar(self, tarefa: str, nome: str, motivo: str, frase: str) -> dict:
-        self._gravar({"fase": "recusa", "tarefa": tarefa, "ferramenta": nome, "motivo": motivo})
+    def _recusar(self, tarefa: str, nome: str, motivo: str, frase: str, motivo_log: str | None = None) -> dict:
+        self._gravar({"fase": "recusa", "tarefa": tarefa, "ferramenta": nome,
+                      "motivo": motivo if motivo_log is None else motivo_log})
         return {"ok": False, "motivo": self._m(motivo), "frase": frase}
 
     # ----- execução -----
@@ -237,7 +238,9 @@ class Portao:
             frase_log = self._limpar_frase(f.frase_log(c_log)) if f.frase_log is not None else None
         except Exception as erro:
             texto = str(erro) if isinstance(erro, ValueError) else f"{type(erro).__name__}: {erro}"
-            return self._recusar(tarefa, f.nome, "argumentos inválidos: " + limpar_texto(texto, _LIMITE_MOTIVO), "")
+            # Com frase_log, o texto da exceção pode trazer o que ela deixa de fora: o log não o recebe.
+            return self._recusar(tarefa, f.nome, "argumentos inválidos: " + limpar_texto(texto, _LIMITE_MOTIVO), "",
+                                 motivo_log="argumentos inválidos" if f.frase_log is not None else None)
         if simular:
             frase = _PREFIXO_SIMULACAO + frase
         if frase_log is None:
@@ -323,7 +326,7 @@ class Portao:
             return {"ok": True, "simulado": True, "saida": _SAIDA_SIMULADA, "frase": frase}
 
         # 13. Executa.
-        ok, valor = self._executar(f, c_exec)
+        ok, valor, valor_log = self._executar(f, c_exec)
 
         # 14. Resultado no log.
         if ok:
@@ -333,7 +336,7 @@ class Portao:
         else:
             saida = None
             tamanho = 0
-            resultado = valor
+            resultado = valor_log
         gravou = self._gravar({"fase": "resultado", "id": id_, "ferramenta": f.nome, "risco": f.risco.value,
                                "frase": frase_log, "resultado": resultado, "tamanho": tamanho})
         if not ok:
@@ -376,10 +379,10 @@ class Portao:
             saida = "(saída que não pôde ser convertida em texto)"
         return self._mascarar_tudo(saida)
 
-    def _executar(self, f: Ferramenta, args: dict) -> tuple[bool, object]:
-        """Devolve (True, saída) ou (False, motivo). Nunca levanta."""
+    def _executar(self, f: Ferramenta, args: dict) -> tuple[bool, object, object]:
+        """Devolve (True, saída, saída) ou (False, motivo, motivo para o log). Nunca levanta."""
         if self._parado.is_set():
-            return False, _MOTIVO_PARADO
+            return False, _MOTIVO_PARADO, _MOTIVO_PARADO
         caixa: dict = {}
         fim = threading.Event()
 
@@ -395,11 +398,16 @@ class Portao:
         threading.Thread(target=corpo, name=f"jarvis-{f.nome}", daemon=True).start()
         while not fim.wait(0.05):
             if self._parado.is_set():
-                return False, _MOTIVO_PARADO
+                return False, _MOTIVO_PARADO, _MOTIVO_PARADO
             if time.monotonic() >= limite:
-                return False, _MOTIVO_PRAZO
+                return False, _MOTIVO_PRAZO, _MOTIVO_PRAZO
         if "erro" in caixa:
-            return False, self._motivo_de_excecao(caixa["erro"])
+            motivo = self._motivo_de_excecao(caixa["erro"])
+            if f.frase_log is not None:
+                # O texto da exceção pode trazer o que a frase_log deixa de fora: o log só recebe o tipo.
+                return False, motivo, f"falhou: {type(caixa['erro']).__name__}"
+            return False, motivo, motivo
         if "saida" not in caixa:
-            return False, "a ferramenta terminou sem resultado"
-        return True, caixa["saida"]
+            motivo = "a ferramenta terminou sem resultado"
+            return False, motivo, motivo
+        return True, caixa["saida"], caixa["saida"]

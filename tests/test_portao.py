@@ -743,6 +743,40 @@ class TestExecucao(Base):
         self.assertEqual(r["frase"], "Abrir notepad")
         self.assertEqual(self.auditoria.da_fase("resultado")[0]["resultado"], "RuntimeError: falhou")
 
+    def test_falha_de_ferramenta_com_frase_log_nao_leva_o_texto_ao_log(self):
+        def executar(a):
+            raise ValueError("valor-secreto-9")
+
+        def frase_que_levanta(a):
+            raise ValueError("valor-secreto-9")
+
+        # 1. executar levanta, com frase_log: o retorno traz o motivo inteiro, o log só o tipo.
+        p = self.com(self.ferr(executar=executar, frase_log=lambda a: "Guardar algo"))
+        r = self.rodar(p)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["motivo"], "ValueError: valor-secreto-9")
+        self.assertNotIn("valor-secreto-9", self.auditoria.texto())
+        self.assertEqual(self.auditoria.da_fase("resultado")[0]["resultado"], "falhou: ValueError")
+
+        # 2. frase levanta, com frase_log: o retorno traz o motivo inteiro, a recusa no log não.
+        self.auditoria.linhas.clear()
+        p = self.com(self.ferr(frase=frase_que_levanta, frase_log=lambda a: "Guardar algo"))
+        r = self.rodar(p)
+        self.assertFalse(r["ok"])
+        self.assertIn("valor-secreto-9", r["motivo"])
+        self.assertNotIn("valor-secreto-9", self.auditoria.texto())
+        self.assertEqual(self.auditoria.da_fase("recusa")[0]["motivo"], "argumentos inválidos")
+
+        # 3. sem frase_log, o motivo inteiro continua indo ao log.
+        self.auditoria.linhas.clear()
+        p = self.com(self.ferr(executar=executar))
+        self.rodar(p)
+        self.assertEqual(self.auditoria.da_fase("resultado")[0]["resultado"], "ValueError: valor-secreto-9")
+        self.auditoria.linhas.clear()
+        p = self.com(self.ferr(frase=frase_que_levanta))
+        self.rodar(p)
+        self.assertIn("valor-secreto-9", self.auditoria.da_fase("recusa")[0]["motivo"])
+
     def test_prazo_da_ferramenta(self):
         solta = threading.Event()
         self.addCleanup(solta.set)

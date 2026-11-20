@@ -181,10 +181,6 @@ class TestLembrarECorrigir(Base):
         self.assertNotIn("Bistrô", self.auditoria.texto())
         self.assertIn("Corrigir na memória: cafe", self.auditoria.texto())
 
-    # Defeito conhecido, fora desta task: o Portão (jarvis/portao.py, _executar/_motivo_de_excecao)
-    # grava o texto da exceção em "resultado" da auditoria, e o brief manda que esse texto traga o
-    # valor atual. Quando o Portão passar a gravar só um motivo curto, tirar o expectedFailure.
-    @unittest.expectedFailure
     def test_lembrar_repetido_nao_poe_o_valor_no_log(self):
         self.memoria.lembrar("cafe", "Ostradamus", "teste")
         r = self.rodar("lembrar_fato", {"chave": "cafe", "valor": "Outro-valor-novo"})

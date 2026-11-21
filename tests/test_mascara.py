@@ -1,6 +1,13 @@
 import unittest
 
-from jarvis.mascara import MARCA, mascarar, mascarar_objeto, tem_chave
+from jarvis.mascara import (
+    MARCA,
+    esquecer_segredos,
+    mascarar,
+    mascarar_objeto,
+    registrar_segredo,
+    tem_chave,
+)
 
 CHAVE_FALSA = "sk-" + "ant-api03-" + "AbCdEfGhIjKlMnOpQrStUvWx"
 
@@ -107,6 +114,54 @@ class TestMascara(unittest.TestCase):
         saida = mascarar_objeto(("x", CHAVE_FALSA))
         self.assertEqual(saida, ("x", MARCA))
         self.assertIsInstance(saida, tuple)
+
+
+class TestCredencialDoWire(unittest.TestCase):
+    def test_bearer_e_mascarado(self):
+        saida = mascarar("Authorization: Bearer " + "ab12" * 16)
+        self.assertNotIn("ab12ab12", saida)
+        self.assertIn(MARCA, saida)
+        self.assertEqual(mascarar(saida), saida)
+
+    def test_64_hex_soltos_sao_mascarados(self):
+        saida = mascarar("erro com " + "0f" * 32 + " no meio")
+        self.assertNotIn("0f0f0f0f", saida)
+        self.assertIn(MARCA, saida)
+
+    def test_impressao_digital_com_dois_pontos_nao_e_mascarada(self):
+        impressao = ":".join(["FB:B4:1D"] * 8)
+        self.assertEqual(mascarar(impressao), impressao)
+
+    def test_valor_registrado_e_mascarado(self):
+        self.addCleanup(esquecer_segredos)
+        registrar_segredo("valor-secreto-123")
+        self.assertEqual(mascarar("x valor-secreto-123 y"), f"x {MARCA} y")
+        self.assertNotIn("valor-secreto-123", str(mascarar_objeto({"a": ["valor-secreto-123"]})))
+
+    def test_esquecer_segredos_desfaz_o_registro(self):
+        registrar_segredo("valor-secreto-123")
+        esquecer_segredos()
+        self.assertEqual(mascarar("x valor-secreto-123 y"), "x valor-secreto-123 y")
+
+    def test_valor_curto_nao_e_registrado(self):
+        self.addCleanup(esquecer_segredos)
+        registrar_segredo("abc")
+        self.assertEqual(mascarar("abc"), "abc")
+
+    def test_registro_entre_linhas_de_execucao(self):
+        self.addCleanup(esquecer_segredos)
+        import threading
+
+        def registrar(i):
+            registrar_segredo(f"valor-da-linha-{i:04d}")
+
+        linhas = [threading.Thread(target=registrar, args=(i,)) for i in range(20)]
+        for t in linhas:
+            t.start()
+        for t in linhas:
+            t.join()
+        for i in range(20):
+            self.assertEqual(mascarar(f"v valor-da-linha-{i:04d}"), f"v {MARCA}")
 
 
 if __name__ == "__main__":

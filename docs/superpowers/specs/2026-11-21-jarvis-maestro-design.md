@@ -163,7 +163,7 @@ Tudo o que a v1 fixou continua valendo. O que este desenho acrescenta:
 
 **Com quem o Jarvis fala**
 - Só com `127.0.0.1` e `::1`, na porta do Wire.
-- No pareamento, o Jarvis confere pelo próprio Windows que há um só programa escutando naquela porta e que ele é o `Maestri.exe` da pasta de instalação. Aí guarda a impressão digital da chave do servidor. Dali em diante, se a chave mudar, ele para e avisa.
+- No pareamento, o Jarvis confere pelo próprio Windows que há um só programa escutando naquela porta e que ele é o `Maestri.exe` da pasta de instalação. Aí guarda a impressão digital da chave do servidor. Dali em diante, se a chave mudar, ele para e avisa. Essa conferência já funciona no programa de teste (**medido**: passou na porta do Wire e reprovou em duas portas de controle).
 - A conferência visual da "Chave de segurança" fica como opção, porque exige criar uma senha de pareamento manual, e senha criada é mais uma porta.
 - Ao abrir, o Jarvis confere a versão do protocolo e se o chat de terminal está na lista de capacidades. Se o Maestri mudou, ele recusa com uma frase clara em vez de tentar.
 

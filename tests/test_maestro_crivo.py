@@ -75,7 +75,7 @@ class TestCrivo(unittest.TestCase):
         ]
         # Invisíveis fora das categorias Cc/Cf/Co/Cn/Cs/Zl/Zp (Mn, Lo, So).
         invisiveis = [0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D,
-                      0x3164, 0xFFA0, 0x2800]
+                      0x180F, 0x3164, 0xFFA0, 0x2800, 0x16FE4]
         invisiveis += list(range(0xFE00, 0xFE0F + 1))
         invisiveis += list(range(0xE0100, 0xE01EF + 1))
         casos += ["a" + chr(cp) + "b" for cp in invisiveis]

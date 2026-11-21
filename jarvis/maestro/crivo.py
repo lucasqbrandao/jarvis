@@ -12,6 +12,14 @@ MARCA_MODELO = "[Escrito pelo Jarvis, confirmado pelo fundador] "
 
 _CATEGORIAS_PROIBIDAS = frozenset({"Cc", "Cf", "Co", "Cn", "Cs", "Zl", "Zp"})
 
+# Invisíveis de outras categorias (Mn, Lo, So) que o cartão não mostraria.
+# Não se recusa todo Mn, para não barrar acento decomposto.
+_INVISIVEIS_PROIBIDOS = frozenset(
+    {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x3164, 0xFFA0, 0x2800}
+    | set(range(0xFE00, 0xFE0F + 1))
+    | set(range(0xE0100, 0xE01EF + 1))
+)
+
 
 class Recusa(ValueError):
     """A mensagem é a frase para o dono."""
@@ -21,7 +29,7 @@ def _invisivel(texto: str, multilinha: bool) -> tuple[int, str] | None:
     for posicao, c in enumerate(texto):
         if c == "\n" and multilinha:
             continue
-        if unicodedata.category(c) in _CATEGORIAS_PROIBIDAS:
+        if unicodedata.category(c) in _CATEGORIAS_PROIBIDAS or ord(c) in _INVISIVEIS_PROIBIDOS:
             return posicao, c
     return None
 

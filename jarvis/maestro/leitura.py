@@ -198,6 +198,13 @@ def ler_terminais(workspace: dict, painel: object) -> list[dict]:
     return terminais
 
 
+def ler_workspaces(dados: object) -> list[dict]:
+    if not isinstance(dados, dict):
+        raise _erro_formato("áreas de trabalho")
+    # Cada item segue como veio; `ler_terminais` só lê dele `id` e `name`.
+    return [ws for ws in _lista(dados.get("workspaces")) if isinstance(ws, dict)]  # A PROVAR NO M0: workspaces
+
+
 def ler_pareamento(dados: object) -> dict:
     if not isinstance(dados, dict):
         raise _erro_formato("pareamento")

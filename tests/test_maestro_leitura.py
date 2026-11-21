@@ -8,6 +8,7 @@ from jarvis.maestro.leitura import (
     ler_pareamento,
     ler_retrato,
     ler_terminais,
+    ler_workspaces,
 )
 from jarvis.maestro.tipos import ESTADOS, ErroWire, Fala, Retrato
 
@@ -242,6 +243,18 @@ class TestLeitura(unittest.TestCase):
             self.assertEqual(ctx.exception.codigo, "formato")
         # cartao sem id e ignorado
         self.assertEqual(ler_terminais(ws, {"items": [{"terminal": {"name": "sem id"}}]}), [])
+
+    def test_workspaces(self):
+        dados = {"workspaces": [{"id": "w1", "name": "Empresa", "isLocked": False},
+                                "lixo", {"id": "w2"}]}
+        self.assertEqual(ler_workspaces(dados), [{"id": "w1", "name": "Empresa", "isLocked": False},
+                                                 {"id": "w2"}])
+        self.assertEqual(ler_workspaces({}), [])
+        self.assertEqual(ler_workspaces({"workspaces": "x"}), [])
+        for torto in ([], "x", None):
+            with self.assertRaises(ErroWire) as ctx:
+                ler_workspaces(torto)
+            self.assertEqual(ctx.exception.codigo, "formato")
 
     def test_pareamento_exige_token_de_64_hex(self):
         bom = "a1" * 32

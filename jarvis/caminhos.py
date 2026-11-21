@@ -24,6 +24,7 @@ class Caminhos:
     copias: Path
     perfil_navegador: Path
     web: Path
+    maestro: Path
 
     @staticmethod
     def de(raiz: Path) -> "Caminhos":
@@ -39,6 +40,7 @@ class Caminhos:
             copias=raiz / "copias",
             perfil_navegador=dados / "perfil-navegador",
             web=raiz / "jarvis" / "web",
+            maestro=dados / "maestro.json",
         )
 
     def garantir(self) -> None:

@@ -438,6 +438,57 @@ class TestServidorCorpo(BaseServidor):
         self.assertEqual(status, 405)
         self.assertEqual(self.sessao.chamadas, [])
 
+    def test_recusa_espera_o_corpo_que_ainda_esta_a_caminho(self):
+        # O `http.client` manda o cabeçalho e o corpo em dois envios. O servidor recusa só pelo
+        # cabeçalho; se fechar antes de o corpo chegar, o corpo bate num soquete fechado, o Windows
+        # derruba a conexão e o cliente perde a resposta que já tinha recebido (WinError 10053).
+        # Aqui o corpo vai de propósito 0,3 s depois: sem a correção, o envio ou a leitura falha.
+        corpo = b'{"texto": "' + b"x" * 2000 + b'"}'
+        casos = [
+            ("404", f"POST /x HTTP/1.1\r\nHost: 127.0.0.1:{self.porta}\r\n"),
+            ("405", f"POST / HTTP/1.1\r\nHost: 127.0.0.1:{self.porta}\r\n"),
+            ("403", "POST /api/mensagem HTTP/1.1\r\nHost: outro.exemplo\r\n"),
+            ("401", f"POST /api/mensagem HTTP/1.1\r\nHost: 127.0.0.1:{self.porta}\r\n"),
+            ("415", f"POST /api/mensagem HTTP/1.1\r\nHost: 127.0.0.1:{self.porta}\r\nX-Jarvis-Token: {TOKEN}\r\n"
+                    f"Origin: http://127.0.0.1:{self.porta}\r\nContent-Type: text/plain\r\n"),
+        ]
+        for status, cabecalho in casos:
+            with self.subTest(status=status):
+                pedido = (cabecalho + f"Content-Length: {len(corpo)}\r\n\r\n").encode("ascii")
+                with socket.create_connection(("127.0.0.1", self.porta), timeout=5) as s:
+                    s.sendall(pedido)
+                    time.sleep(0.3)
+                    s.sendall(corpo)                    # ConnectionError aqui ou na leitura é o defeito
+                    partes = []
+                    while True:
+                        parte = s.recv(65536)
+                        if not parte:
+                            break
+                        partes.append(parte)
+                resposta = b"".join(partes)
+                self.assertTrue(resposta.startswith(f"HTTP/1.1 {status} ".encode("ascii")), resposta[:80])
+                self.assertIn(b'"erro"', resposta)
+        self.assertEqual(self.sessao.chamadas, [])
+
+    def test_recusa_nao_espera_por_corpo_que_nao_chega(self):
+        # Quem declara um corpo e não manda não segura o servidor: a resposta sai na hora e a
+        # conexão fecha em pouco mais de um segundo.
+        pedido = (f"POST /x HTTP/1.1\r\nHost: 127.0.0.1:{self.porta}\r\nContent-Length: 5000\r\n\r\n").encode("ascii")
+        antes = time.monotonic()
+        with socket.create_connection(("127.0.0.1", self.porta), timeout=10) as s:
+            s.sendall(pedido)
+            primeiro = s.recv(65536)
+            chegou_em = time.monotonic() - antes
+            try:
+                while s.recv(65536):
+                    pass
+            except ConnectionError:
+                pass                                    # aqui a derrubada é aceitável: o cliente mentiu o tamanho
+        fechou_em = time.monotonic() - antes
+        self.assertTrue(primeiro.startswith(b"HTTP/1.1 404 "), primeiro[:80])
+        self.assertLess(chegou_em, 0.5)
+        self.assertLess(fechou_em, 3.0)
+
     def test_caminho_desconhecido(self):
         for caminho in ("/x", "/api/x", "/app.js/", "/../jarvis/config.py", "/%2e%2e/dados/config.json",
                         "/dados/jarvis.db", "/index.html", "//x", "/api", "/api/"):

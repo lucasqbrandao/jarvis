@@ -71,6 +71,7 @@ _FRASES = {
     505: "versão do protocolo não aceita",
 }
 _MAX_DIGITOS = 12
+_ESPERA_CORPO_S = 1.0       # quanto esperar, antes de fechar, pelo corpo de um pedido que já foi recusado
 
 
 class _Servidor(ThreadingHTTPServer):
@@ -96,6 +97,7 @@ class _Manipulador(BaseHTTPRequestHandler):
     timeout = 60
 
     _corpo_ok = False       # o corpo do pedido já foi lido por inteiro (ou não existe)? Senão a conexão fecha.
+    _cabecalhos_lidos = False   # os cabeçalhos em `self.headers` são deste pedido (e não do anterior na conexão)?
 
     # ----- ajustes da biblioteca -----
 
@@ -107,8 +109,10 @@ class _Manipulador(BaseHTTPRequestHandler):
 
     def parse_request(self):
         self._corpo_ok = False
+        self._cabecalhos_lidos = False
         if not super().parse_request():
             return False
+        self._cabecalhos_lidos = True
         if self.request_version == "HTTP/0.9":
             self.send_error(400)
             return False
@@ -129,7 +133,8 @@ class _Manipulador(BaseHTTPRequestHandler):
     # ----- respostas -----
 
     def _enviar(self, codigo: int, corpo: bytes, tipo: str) -> None:
-        if not self._corpo_ok:
+        corpo_por_ler = not self._corpo_ok
+        if corpo_por_ler:
             self.close_connection = True                # o que sobrou no soquete não pode virar o próximo pedido
         self.send_response(codigo)
         self.send_header("Content-Type", tipo)
@@ -139,6 +144,34 @@ class _Manipulador(BaseHTTPRequestHandler):
         self.end_headers()
         if getattr(self, "command", None) != "HEAD":
             self.wfile.write(corpo)
+        if corpo_por_ler:
+            self._descartar_corpo()
+
+    def _descartar_corpo(self) -> None:
+        """Depois de responder a um pedido recusado, lê e joga fora o corpo que ele declarou.
+
+        O cliente manda o cabeçalho e o corpo em envios separados. Se o servidor fechar antes de o
+        corpo chegar, o corpo bate num soquete fechado, o Windows derruba a conexão e o cliente
+        perde a resposta que já tinha recebido (WinError 10053). Por isso a conexão só fecha depois
+        de o corpo declarado chegar, com dois limites: o tamanho máximo de um corpo e `_ESPERA_CORPO_S`.
+        Nada do que é lido aqui é interpretado.
+        """
+        if not self._cabecalhos_lidos:
+            return
+        tamanhos = self.headers.get_all("Content-Length", [])
+        if self.headers.get_all("Transfer-Encoding") or len(tamanhos) != 1:
+            return
+        texto = tamanhos[0].strip()
+        if not (texto.isascii() and texto.isdigit()) or len(texto) > _MAX_DIGITOS:
+            return
+        tamanho = int(texto)
+        if not 0 < tamanho <= LIMITE_CORPO:
+            return
+        try:
+            self.connection.settimeout(_ESPERA_CORPO_S)
+            self.rfile.read(tamanho)
+        except OSError:
+            pass                                        # não chegou a tempo, ou o cliente já foi embora
 
     def _enviar_json(self, codigo: int, objeto) -> None:
         self._enviar(codigo, json.dumps(objeto, ensure_ascii=False).encode("utf-8"), _TIPO_JSON)

@@ -1,17 +1,23 @@
 """Adaptador do cérebro para o SDK oficial da Anthropic (pacote `anthropic`, versão fixada abaixo).
 
-ESCRITO, NÃO EXECUTADO: o pacote não está instalado, então este arquivo foi escrito a partir da
-fonte do SDK na tag v2.8.0 e só roda de verdade depois que o pacote for instalado. É o único
-arquivo do projeto que importa `anthropic`, e o `import` fica dentro das funções.
+EXECUTADO CONTRA O PACOTE, NÃO CONTRA A API: em 21/11/2026 o pacote 2.8.0 foi instalado no `.venv`
+e este arquivo passou a rodar em `tests/test_cerebro_sdk.py`, com o SDK de verdade falando com um
+servidor de mentira em 127.0.0.1. A primeira chamada à API de verdade ainda não aconteceu. É o
+único arquivo do projeto que importa `anthropic`, e o `import` fica dentro das funções.
 
 Fonte conferida (arquivos da tag v2.8.0 de anthropics/anthropic-sdk-python):
 - `Anthropic(api_key=, base_url=, timeout=, max_retries=)`: src/anthropic/_client.py:164-176.
 - `client.messages.stream(**pedido)` devolve `MessageStreamManager`: resources/messages/messages.py:1282-1405.
 - Gerenciador de contexto e fluxo: lib/streaming/_messages.py:34-196 (`__iter__` 73, `close` 88,
   `get_final_message` 96, texto em `content_block_delta`/`text_delta` 158-161).
+- `get_final_message()` devolve o que juntou até ali, sem conferir se o `message_stop` chegou, e
+  falha num `assert` se nem o `message_start` chegou: lib/streaming/_messages.py:96-102.
 - Mensagem final como dicionário: `.to_dict()`, usado pelo próprio SDK em lib/streaming/_messages.py:484.
 - Erros: src/anthropic/_exceptions.py (`APIStatusError` 84-139, `APIConnectionError` 141,
   `APITimeoutError` 146).
+- Erro que chega dentro do fluxo (evento `error`): vira `APIStatusError` com o status da resposta,
+  que é 200, e o tipo do corpo: src/anthropic/_streaming.py:99-112.
+- Erro de transporte no meio da leitura (httpx2, httpcore2) passa sem ser embrulhado pelo SDK.
 """
 from __future__ import annotations
 
@@ -43,7 +49,14 @@ _MENSAGENS = {
     "credito": "O crédito da conta acabou ou há um problema de cobrança.",
     "autenticacao": "A chave de API foi recusada. Confira a chave no cofre (guardar-chave).",
     "sobrecarga": "O serviço da Anthropic está sobrecarregado ou com erro.",
+    "erro_no_meio": "A API interrompeu a resposta com um erro.",
+    "interrompida": "A resposta da Anthropic foi interrompida antes do fim.",
 }
+
+# Tipos de erro da API (anthropic/types/shared/error_type.py) que decidem quando o status não decide:
+# é o caso do erro que chega dentro do fluxo, com status 200.
+_TIPOS_DE_AUTENTICACAO = ("authentication_error", "permission_error")
+_TIPOS_DE_SOBRECARGA = ("overloaded_error", "api_error", "timeout_error")
 
 
 def _deve_retirar(nome: str) -> bool:
@@ -99,6 +112,14 @@ def traduzir_erro(*, status: int | None, tipo: str | None, codigo: str | None, m
         return erro("autenticacao", False, _MENSAGENS["autenticacao"])
     if status is not None and status >= 500:
         return erro("sobrecarga", True, _MENSAGENS["sobrecarga"])
+    if tipo == "rate_limit_error":
+        return erro("limite_uso", False, _MENSAGENS["limite_uso"])
+    if tipo in _TIPOS_DE_AUTENTICACAO:
+        return erro("autenticacao", False, _MENSAGENS["autenticacao"])
+    if tipo in _TIPOS_DE_SOBRECARGA:
+        return erro("sobrecarga", True, _MENSAGENS["sobrecarga"])
+    if status is not None and status < 400:
+        return erro("pedido_invalido", False, _MENSAGENS["erro_no_meio"])
     return erro("pedido_invalido", False,
                 f"A API recusou o pedido (erro {status if status is not None else 'desconhecido'}).")
 
@@ -112,7 +133,7 @@ def _de_rede_fora_do_sdk(erro: BaseException) -> bool:
     if isinstance(erro, (OSError, TimeoutError)):
         return True
     raiz = type(erro).__module__.split(".")[0]
-    return raiz in ("httpx", "httpx2", "httpcore", "h11", "h2", "anyio")
+    return raiz in ("httpx", "httpx2", "httpcore", "httpcore2", "h11", "h2", "anyio")
 
 
 def _traduzir_excecao(erro: Exception, anthropic: Any, enviado: bool) -> ErroCerebro | None:
@@ -175,12 +196,17 @@ class CerebroAnthropic:
         try:
             with cliente.messages.stream(**pedido) as fluxo:
                 enviado = True
+                completa = False
                 for evento in fluxo:
                     if parado.is_set():
                         raise _parado(enviado=True)   # sair do `with` fecha o fluxo
                     if evento.type == "content_block_delta" and evento.delta.type == "text_delta":
                         ao_texto(evento.delta.text)
-                final = fluxo.get_final_message()
+                    elif evento.type == "message_stop":
+                        completa = True
+                if completa:
+                    # Só com o `message_stop`: sem ele o SDK devolveria a mensagem pela metade.
+                    final = fluxo.get_final_message()
         except ErroCerebro:
             raise
         except Exception as excecao:
@@ -191,4 +217,7 @@ class CerebroAnthropic:
             # Levantado fora do `except`: o erro do SDK carrega a requisição (com o cabeçalho da
             # chave) e não pode ficar pendurado em __context__.
             raise traduzido
+        if final is None:
+            # O fluxo acabou sem erro e sem `message_stop`: resposta pela metade não é resposta.
+            raise ErroCerebro("rede", _MENSAGENS["interrompida"], tentar_de_novo=True, enviado=True)
         return normalizar_resposta(final.to_dict())

@@ -221,6 +221,8 @@ MSG_LIMITE_USO = "A Anthropic recusou por limite de uso (muitos pedidos). Espere
 MSG_CREDITO = "O crédito da conta acabou ou há um problema de cobrança."
 MSG_AUTENTICACAO = "A chave de API foi recusada. Confira a chave no cofre (guardar-chave)."
 MSG_SOBRECARGA = "O serviço da Anthropic está sobrecarregado ou com erro."
+MSG_ERRO_NO_MEIO = "A API interrompeu a resposta com um erro."
+MSG_INTERROMPIDA = "A resposta da Anthropic foi interrompida antes do fim."
 
 SERVIDOR = "texto-do-servidor-123"
 
@@ -243,6 +245,18 @@ CASOS_TRADUZIR = [
      "pedido_invalido", False, "A API recusou o pedido (erro 400)."),
     (dict(status=404), "pedido_invalido", False, "A API recusou o pedido (erro 404)."),
     (dict(status=413), "pedido_invalido", False, "A API recusou o pedido (erro 413)."),
+    # Erro que chega dentro do fluxo: o SDK 2.8.0 levanta APIStatusError com o status da resposta
+    # (200) e o tipo do corpo (_streaming.py:99-112). Aí quem decide é o tipo.
+    (dict(status=200, tipo="rate_limit_error"), "limite_uso", False, MSG_LIMITE_USO),
+    (dict(status=200, tipo="billing_error"), "credito", False, MSG_CREDITO),
+    (dict(status=200, tipo="authentication_error"), "autenticacao", False, MSG_AUTENTICACAO),
+    (dict(status=200, tipo="permission_error"), "autenticacao", False, MSG_AUTENTICACAO),
+    (dict(status=200, tipo="overloaded_error"), "sobrecarga", True, MSG_SOBRECARGA),
+    (dict(status=200, tipo="api_error"), "sobrecarga", True, MSG_SOBRECARGA),
+    (dict(status=200, tipo="timeout_error"), "sobrecarga", True, MSG_SOBRECARGA),
+    (dict(status=200, tipo="invalid_request_error"), "pedido_invalido", False, MSG_ERRO_NO_MEIO),
+    (dict(status=200), "pedido_invalido", False, MSG_ERRO_NO_MEIO),
+    (dict(status=None), "pedido_invalido", False, "A API recusou o pedido (erro desconhecido)."),
 ]
 
 
@@ -277,6 +291,9 @@ class TestTraduzirErro(unittest.TestCase):
         self.assertEqual(_traduzir(dict(status=500, tipo="billing_error"), enviado=False).tipo, "credito")
         # 400 comum sem as palavras: pedido inválido.
         self.assertEqual(_traduzir(dict(status=400, mensagem="usage"), enviado=False).tipo, "pedido_invalido")
+        # as linhas de status vêm antes das de tipo: 401 e 429 decidem mesmo com tipo de sobrecarga.
+        self.assertEqual(_traduzir(dict(status=401, tipo="overloaded_error"), enviado=False).tipo, "autenticacao")
+        self.assertEqual(_traduzir(dict(status=429, tipo="overloaded_error"), enviado=False).tipo, "limite_uso")
 
     def test_traduzir_erro_nao_repete_o_servidor(self):
         for argumentos, _tipo, _de_novo, _mensagem in CASOS_TRADUZIR:
@@ -608,6 +625,59 @@ class TestAdaptadorComPacoteDeMentira(unittest.TestCase):
             _pensar(CerebroAnthropic(CHAVE_FALSA))
         self.assertEqual((ctx.exception.tipo, ctx.exception.tentar_de_novo, ctx.exception.enviado),
                          ("rede", True, True))
+
+    def test_fluxo_que_acaba_sem_message_stop_vira_erro_de_rede(self):
+        # O SDK devolve em get_final_message() o que juntou até ali, sem conferir se a mensagem acabou
+        # (lib/streaming/_messages.py:96-102). Resposta pela metade não é resposta.
+        fluxo = self._com_fluxo(_Fluxo(self._eventos()[:2], MSG))
+        pedacos = []
+        with self.assertRaises(ErroCerebro) as ctx:
+            _pensar(CerebroAnthropic(CHAVE_FALSA), ao_texto=pedacos.append)
+        erro = ctx.exception
+        self.assertEqual((erro.tipo, erro.tentar_de_novo, erro.enviado), ("rede", True, True))
+        self.assertEqual(erro.mensagem, MSG_INTERROMPIDA)
+        self.assertEqual(pedacos, ["Vou "])
+        self.assertTrue(fluxo.fechado)
+        self.assertIsNone(erro.__cause__)
+        self.assertIsNone(erro.__context__)
+
+    def test_fluxo_sem_nenhum_evento_vira_erro_de_rede(self):
+        class _FluxoSemMensagem(_Fluxo):
+            def get_final_message(self):
+                raise AssertionError            # é o que o SDK faz quando nem o message_start chegou
+
+        fluxo = self._com_fluxo(_FluxoSemMensagem([], MSG))
+        with self.assertRaises(ErroCerebro) as ctx:
+            _pensar(CerebroAnthropic(CHAVE_FALSA))
+        erro = ctx.exception
+        self.assertEqual((erro.tipo, erro.tentar_de_novo, erro.enviado), ("rede", True, True))
+        self.assertEqual(erro.mensagem, MSG_INTERROMPIDA)
+        self.assertTrue(fluxo.fechado)
+
+    def test_erro_dentro_do_fluxo_e_decidido_pelo_tipo(self):
+        erro_do_sdk = self.modulo.APIStatusError("200 com a chave " + CHAVE_FALSA, status_code=200,
+                                                 tipo="overloaded_error", error_code=None, api_message=SERVIDOR)
+        self._com_fluxo(_Fluxo(self._eventos(), MSG, falha_no_meio=erro_do_sdk))
+        with self.assertRaises(ErroCerebro) as ctx:
+            _pensar(CerebroAnthropic(CHAVE_FALSA))
+        erro = ctx.exception
+        self.assertEqual((erro.tipo, erro.tentar_de_novo, erro.enviado), ("sobrecarga", True, True))
+        self.assertEqual(erro.mensagem, MSG_SOBRECARGA)
+        self.assertNotIn(SERVIDOR, erro.mensagem)
+        self.assertNotIn(CHAVE_FALSA, repr(erro))
+        self.assertIsNone(erro.__cause__)
+        self.assertIsNone(erro.__context__)
+
+    def test_erro_de_transporte_que_o_sdk_deixa_passar_e_de_rede(self):
+        # O SDK 2.8.0 usa httpx2 e httpcore2; erro deles no meio da leitura não vem embrulhado.
+        for raiz in ("httpx2", "httpcore2"):
+            with self.subTest(raiz=raiz):
+                excecao = type("ErroDeTransporte", (Exception,), {"__module__": raiz + "._exceptions"})
+                self._com_fluxo(_Fluxo(self._eventos(), MSG, falha_no_meio=excecao("caiu")))
+                with self.assertRaises(ErroCerebro) as ctx:
+                    _pensar(CerebroAnthropic(CHAVE_FALSA))
+                self.assertEqual((ctx.exception.tipo, ctx.exception.tentar_de_novo, ctx.exception.enviado),
+                                 ("rede", True, True))
 
     def test_excecao_de_fora_do_sdk_nao_e_engolida(self):
         self._com_fluxo(_Fluxo(self._eventos(), MSG))

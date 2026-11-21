@@ -1,9 +1,11 @@
 """Adaptador do cérebro para o SDK oficial da Anthropic (pacote `anthropic`, versão fixada abaixo).
 
-EXECUTADO CONTRA O PACOTE, NÃO CONTRA A API: em 21/11/2026 o pacote 2.8.0 foi instalado no `.venv`
-e este arquivo passou a rodar em `tests/test_cerebro_sdk.py`, com o SDK de verdade falando com um
-servidor de mentira em 127.0.0.1. A primeira chamada à API de verdade ainda não aconteceu. É o
-único arquivo do projeto que importa `anthropic`, e o `import` fica dentro das funções.
+EXECUTADO: em 21/11/2026 o pacote 2.8.0 foi instalado no `.venv` e este arquivo passou a rodar em
+`tests/test_cerebro_sdk.py`, com o SDK de verdade falando com um servidor de mentira em 127.0.0.1.
+No mesmo dia a primeira chamada à API de verdade (`diga-oi`) voltou "oi": 47 tokens de entrada e
+4 de saída. Contra a API de verdade só rodou esse pedido simples; ferramentas, vários turnos e os
+caminhos de erro só rodaram contra o servidor de mentira. É o único arquivo do projeto que importa
+`anthropic`, e o `import` fica dentro das funções.
 
 Fonte conferida (arquivos da tag v2.8.0 de anthropics/anthropic-sdk-python):
 - `Anthropic(api_key=, base_url=, timeout=, max_retries=)`: src/anthropic/_client.py:164-176.

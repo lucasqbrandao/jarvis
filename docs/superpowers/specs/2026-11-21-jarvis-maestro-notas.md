@@ -1,11 +1,18 @@
 # Jarvis como maestro da empresa: notas de desenho (rascunho)
 
-Estas notas são o registro da conversa de desenho. **Nada aqui foi construído.** O desenho completo só será escrito depois do teste do Wire e só vale depois de o Senhor Lucas aprovar.
+Estas notas são o registro da conversa de desenho até as 17h de 21/11. **O desenho que vale é `2026-11-21-jarvis-maestro-design.md`.**
+
+Três coisas escritas abaixo foram corrigidas depois, pelo estudo da tarde e pelas ordens dele:
+1. "O POST só digita o texto. A resposta tem de ser lida no fluxo do terminal": existe o chat do Maestri, que entrega a resposta do agente como texto.
+2. "ele pareia uma ferramenta só de leitura": todo aparelho nasce com controle total, e só ele rebaixa, na tela.
+3. "Um teste pequeno e descartável do Wire, antes de qualquer desenho": a ordem mudou quando ele mandou fazer tudo sozinho.
 
 ## O que ele pediu, nas palavras dele (21/11/2026)
 
 1. "Quero que o Jarvis vire o maestro da minha empresa, coordenando toda ela sem precisar do maestri. Quero que funcione sem o maestri com o Jarvis delegando tarefas para diferentes modelos de diferentes provedores"
 2. Depois: "Sobre a substituição do maestri poderiamos rodar o maestri headless, mantendo como está e o jarvis substituiria apenas o papel de maestro"
+3. Por volta das 17h, depois de eu pedir que ele pareasse o teste do Wire: "ja abri o maestri, faça todo o resto sozinho até eu voltar, e acione o remote control para esta sessão"
+4. Às 19h08, em resposta à minha pergunta "Pode fazer agora comigo o teste do Wire (uns 10 minutos)?": "Faça sozinho tudo"
 
 Ele ainda não disse por que quer isso. A pergunta ficou sem resposta.
 

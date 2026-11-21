@@ -5,8 +5,9 @@ aberta e com ela escondida na bandeja? Um script consegue ver os workspaces
 e os terminais? E, num terminal DE TESTE, dá para mandar uma frase e ler a
 resposta pelo chat?
 
-Subcomandos: estado, parear, listar, chat-ler, chat-ligar, enviar-teste,
-esquecer. Rode com --help.
+Subcomandos: estado, parear, listar, chat-ler, chat-ligar, chat-desligar,
+enviar-teste, esquecer. Rode com --help. O 'esquecer' tenta revogar este
+aparelho no Maestri antes de apagar o token.
 
 Regras que este arquivo segue:
 - Fala só com este computador: 127.0.0.1 primeiro, depois ::1.
@@ -14,7 +15,8 @@ Regras que este arquivo segue:
   O token vai só para o Cofre do Windows (jarvis/cofre.py).
 - As únicas chamadas que mudam algo no Maestri: POST /pair e, SÓ num
   terminal chamado exatamente "Teste Jarvis" e que não seja Maestro,
-  PUT .../chat (ligar o modo chat) e POST .../prompt com uma frase fixa.
+  PUT .../chat (ligar ou desligar o modo chat) e POST .../prompt com uma
+  frase fixa; e DELETE do PRÓPRIO aparelho, no 'esquecer'.
 - Nunca toca no terminal do Maestro nem em outro terminal da empresa.
 
 Fontes do protocolo:
@@ -181,9 +183,10 @@ def achar_servidor(porta: int) -> tuple[str, bytes]:
 class ConexaoFixada(http.client.HTTPSConnection):
     """HTTPS que só segue se a chave pública do servidor bate com a fixada."""
 
-    def __init__(self, endereco: str, porta: int, chave_hex: str):
-        super().__init__(endereco, porta, timeout=TEMPO, context=_contexto_tls())
+    def __init__(self, endereco: str, porta: int, chave_hex: str, tempo: float = TEMPO):
+        super().__init__(endereco, porta, timeout=tempo, context=_contexto_tls())
         self._esperada = _normalizar_hex(chave_hex)
+        self._tempo = tempo
 
     def connect(self) -> None:  # noqa: D401
         s = abrir_tls(self.host, self.port)
@@ -196,6 +199,7 @@ class ConexaoFixada(http.client.HTTPSConnection):
                 "Se você não trocou nada no Maestri, não continue. "
                 "Se trocou, rode 'esquecer' e depois 'parear' de novo."
             )
+        s.settimeout(self._tempo)
         self.sock = s
 
 
@@ -344,7 +348,10 @@ def cmd_estado(args) -> None:
     endereco, der = achar_servidor(args.porta)
     print("Sim: algo aceita conexão segura nesta porta.")
     mostrar_impressoes(endereco, args.porta, impressoes(der))
-    conferir_quem_escuta(args.porta)
+    try:
+        conferir_quem_escuta(args.porta)
+    except Falha as e:
+        print(f"Conferência pelo Windows: não consegui fazer ({e}).")
     try:
         pino = ler_pino()
     except Falha:
@@ -406,9 +413,16 @@ def cmd_parear(args) -> None:
     token = dados.get("token") if isinstance(dados, dict) else None
     if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
         raise Falha("O pareamento respondeu 200, mas sem um token no formato esperado (64 hex). Nada foi guardado.")
-    cofre.guardar(NOME_COFRE, token)
-    token = None
+    try:
+        cofre.guardar(NOME_COFRE, token)
+    except cofre.ErroCofre:
+        print("O Maestri pareou, mas o Cofre do Windows recusou guardar o token.")
+        print(f"REVOGUE o aparelho '{NOME_DISPOSITIVO}' em Configurações > aba Wire > Dispositivos.")
+        raise
+    finally:
+        token = None
     ARQUIVO_PINO.write_text(json.dumps({
+        "aparelho_id": dados.get("deviceId"),
         "chave_hex": imp["chave_hex"],
         "chave_base64": imp["chave_base64"],
         "porta": args.porta,
@@ -427,10 +441,12 @@ def cmd_parear(args) -> None:
         print("  Nível de acesso: Somente leitura.")
     else:
         print(f"  Nível de acesso informado: {papel or 'não informado'}.")
-        print("AGORA FAÇA ISTO NO MAESTRI (obrigatório para o teste):")
-        print("  Configurações > aba Wire > Dispositivos.")
-        print(f"  Ache '{nome}' e troque o acesso de 'Controle total' para 'Somente leitura'.")
-        print("  O Maestri não deixa o script escolher isso sozinho.")
+        print("Este aparelho nasceu com Controle total: o Maestri não deixa o script escolher.")
+        print("  Etapa 1 (só leitura): rode 'listar --aceitar-controle-total'.")
+        print("  Etapa 2 (chat no terminal de teste): precisa do Controle total.")
+        print("  Se for parar na etapa 1, troque o acesso para 'Somente leitura' em")
+        print(f"  Configurações > aba Wire > Dispositivos > '{nome}'.")
+        print("  Ao terminar tudo, rode 'esquecer': ele revoga este aparelho e apaga o token.")
 
 
 def cmd_listar(args) -> None:
@@ -464,9 +480,9 @@ def cmd_listar(args) -> None:
     print("(O endereço exato em que o servidor escuta não é exposto pelo protocolo;"
           " o que se sabe é qual endereço local atendeu, acima.)")
     if papel == "owner" and not args.aceitar_controle_total:
-        raise Falha("Este dispositivo está com Controle total. Para o teste valer, troque para "
-                    "'Somente leitura' em Configurações > Maestri Wire > aba Dispositivos "
-                    "e rode 'listar' de novo.")
+        raise Falha("Este dispositivo está com Controle total. Ou troque para 'Somente leitura' em "
+                    "Configurações > aba Wire > Dispositivos e rode 'listar' de novo, ou, se vai "
+                    "seguir para a etapa do chat, rode 'listar --aceitar-controle-total'.")
 
     lista = get("/api/workspaces")
     workspaces = lista.get("workspaces", []) if isinstance(lista, dict) else []
@@ -540,8 +556,9 @@ def _sessao(args):
         raise Falha(f"Não achei o token no Cofre ('{NOME_COFRE}'). Rode 'parear'.")
     endereco, _ = achar_servidor(args.porta)
 
-    def pedir(metodo: str, caminho: str, corpo: dict | None = None) -> tuple[int, bytes]:
-        con = ConexaoFixada(endereco, args.porta, pino["chave_hex"])
+    def pedir(metodo: str, caminho: str, corpo: dict | None = None,
+              tempo: float = TEMPO) -> tuple[int, bytes]:
+        con = ConexaoFixada(endereco, args.porta, pino["chave_hex"], tempo)
         status, bruto = requisitar(con, metodo, caminho, token=token, corpo=corpo)
         if status == 401:
             raise Falha("O Maestri recusou o token (401). Rode 'esquecer' e 'parear'.")
@@ -575,14 +592,22 @@ def _terminal_de_teste(pedir, id_terminal: str) -> dict:
         raise Falha("O id do terminal tem formato estranho. Copie do comando 'listar'.")
     cartao = _achar_cartao(pedir, id_terminal)
     nome = str(cartao.get("name", ""))
-    if cartao.get("isManager"):
-        raise Falha(f"O terminal '{nome}' é um Maestro. Este programa nunca toca em Maestro. Parei.")
     if nome != NOME_TESTE:
         raise Falha(f"O terminal se chama '{nome}'. Só aceito um terminal chamado exatamente "
                     f"'{NOME_TESTE}'. Parei sem enviar nada.")
-    if "isManager" not in cartao:
-        print("Aviso: o Maestri não informou se este terminal é Maestro. Sigo só pela trava do nome.")
+    # Trava fechada: só segue se o Maestri DISSER que não é Maestro.
+    if cartao.get("isManager") is not False:
+        raise Falha(f"O Maestri não confirmou que '{nome}' NÃO é um Maestro. "
+                    "Este programa nunca toca em Maestro. Parei.")
     return cartao
+
+
+def _exigir_controle_total(pedir) -> None:
+    status, bruto = pedir("GET", "/api/info")
+    info = ler_json("/api/info", status, bruto)
+    if not isinstance(info, dict) or info.get("role") != "owner":
+        raise Falha("Este aparelho não está com Controle total, e esta etapa exige isso "
+                    "(Configurações > aba Wire > Dispositivos). Parei sem mudar nada.")
 
 
 def _caminho_chat(id_terminal: str) -> str:
@@ -647,99 +672,176 @@ def cmd_chat_ler(args) -> None:
         _mostrar_fala(e)
 
 
-def cmd_chat_ligar(args) -> None:
+def _mudar_chat(args, ligar: bool) -> None:
     pedir = _sessao(args)
+    _exigir_controle_total(pedir)
     antes = _terminal_de_teste(pedir, args.terminal)
     print("Antes:  " + _linha_do_cartao(antes))
-    print(f"Vou LIGAR o modo chat no terminal '{NOME_TESTE}'. Isso muda a cara dele no Maestri.")
+    verbo = "LIGAR" if ligar else "DESLIGAR"
+    print(f"Vou {verbo} o modo chat no terminal '{NOME_TESTE}'. Isso muda a cara dele no Maestri.")
+    print("Ninguém testou ainda se isso reinicia a sessão do agente nesse terminal. Por isso é um terminal de teste.")
     if input("Confirma? (s/N) ").strip().lower() not in ("s", "sim"):
         print("Tudo bem. Nada foi mudado.")
         return
-    # Só {"enabled": true}: se o corpo levar outra chave, o Maestri não troca o modo.
-    status, bruto = pedir("PUT", _caminho_chat(args.terminal), {"enabled": True})
-    print(f"PUT .../chat respondeu {status}. Corpo (cortado): {mascarar(bruto.decode('utf-8', 'replace'))}")
+    _terminal_de_teste(pedir, args.terminal)   # confere de novo: o terminal pode ter mudado na espera
+    # Só {"enabled": ...}: se o corpo levar outra chave, o Maestri não troca o modo.
+    status, bruto = pedir("PUT", _caminho_chat(args.terminal), {"enabled": ligar})
+    if status != 200:
+        print(f"O Maestri RECUSOU ({status}). Nada foi mudado. Corpo (cortado): "
+              f"{mascarar(bruto.decode('utf-8', 'replace'))}")
+        return
+    print(f"PUT .../chat respondeu 200. Corpo (cortado): {mascarar(bruto.decode('utf-8', 'replace'))}")
     time.sleep(3)
     depois = _achar_cartao(pedir, args.terminal)
     print("Depois: " + _linha_do_cartao(depois))
+    ligado = "chatPreview" in depois
+    print(f"Pelo cartão do terminal, o modo chat parece {'LIGADO' if ligado else 'DESLIGADO'} agora"
+          f" ({'como pedido' if ligado == ligar else 'DIFERENTE do pedido'}).")
     for chave in ("isRunning", "status", "lastActiveAt", "isLive"):
         print(f"   {chave}: {antes.get(chave)!r} -> {depois.get(chave)!r}")
-    print("Se o terminal parou ou reiniciou, ligar o chat mexe na sessão do agente. Olhe também na janela.")
+    print("Se 'isRunning' ou 'status' mudaram, a troca de modo mexe na sessão do agente. Olhe também na janela.")
+
+
+def cmd_chat_ligar(args) -> None:
+    _mudar_chat(args, True)
+
+
+def cmd_chat_desligar(args) -> None:
+    _mudar_chat(args, False)
 
 
 def cmd_enviar_teste(args) -> None:
     pedir = _sessao(args)
+    _exigir_controle_total(pedir)
     cartao = _terminal_de_teste(pedir, args.terminal)
-    status, bruto = pedir("GET", "/api/info")
-    info = ler_json("/api/info", status, bruto)
-    if not isinstance(info, dict) or info.get("role") != "owner":
-        raise Falha("Este aparelho não está com Controle total. Mandar texto exige isso "
-                    "(Configurações > aba Wire > Dispositivos). Parei sem enviar nada.")
     print("Terminal de teste: " + _linha_do_cartao(cartao))
     if not cartao.get("isRunning"):
         raise Falha("O terminal de teste não está rodando. Abra-o no Maestri e tente de novo.")
-    print(f"Vou mandar esta frase, e só ela, ao terminal '{NOME_TESTE}':")
+    print(f"Vou mandar este texto ao terminal '{NOME_TESTE}' (no modo chat o Maestri põe um cabeçalho dele antes):")
     print(f"   {FRASE_TESTE}")
     if input("Confirma o envio? (s/N) ").strip().lower() not in ("s", "sim"):
         print("Tudo bem. Nada foi enviado.")
         return
+    cartao = _terminal_de_teste(pedir, args.terminal)   # confere de novo: o terminal pode ter mudado na espera
+    if not cartao.get("isRunning"):
+        raise Falha("O terminal de teste parou enquanto eu esperava. Nada foi enviado.")
 
     vistas: set[str] = set()
-    status, bruto = pedir("GET", _caminho_chat(args.terminal))
-    if status == 200:
-        try:
+    leitura_previa = False
+    try:
+        status, bruto = pedir("GET", _caminho_chat(args.terminal))
+        if status == 200:
             vistas = {_chave_da_fala(e) for e in _entradas(json.loads(bruto.decode("utf-8")))}
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            pass
-    print(f"Antes do envio: GET .../chat = {status}, {len(vistas)} falas já existentes.")
+            leitura_previa = True
+    except (Falha, UnicodeDecodeError, json.JSONDecodeError):
+        pass
+    print(f"Antes do envio: leitura da conversa {'feita' if leitura_previa else 'FALHOU'}, "
+          f"{len(vistas)} falas já existentes.")
 
     marca = str(uuid.uuid4())
     inicio = time.monotonic()
     caminho = f"/api/terminals/{urllib.parse.quote(args.terminal, safe='')}/prompt"
-    status, bruto = pedir("POST", caminho, {"text": FRASE_TESTE, "clientMessageId": marca})
-    print(f"POST .../prompt respondeu {status}. Corpo (cortado): {mascarar(bruto.decode('utf-8', 'replace'))}")
-    if status != 200:
-        print("O envio foi recusado. Não tento de novo.")
-        return
+    try:
+        status, bruto = pedir("POST", caminho, {"text": FRASE_TESTE, "clientMessageId": marca}, tempo=30.0)
+    except Falha as e:
+        print(f"O envio terminou em erro: {e}")
+        print("NÃO SEI se a frase foi entregue. Olhe o terminal de teste no Maestri.")
+        print("Não rode este comando de novo sem olhar: a frase pode chegar duas vezes.")
+        status = None
+    else:
+        print(f"POST .../prompt respondeu {status}. Corpo (cortado): {mascarar(bruto.decode('utf-8', 'replace'))}")
+        if status != 200:
+            print("O envio foi recusado. Não tento de novo.")
+            return
 
-    entregue = False
+    marca_vista = False
+    usuario_novo = False
     final = False
     estados: list = []
-    while time.monotonic() - inicio < ESPERA_RESPOSTA_S and not final:
-        time.sleep(2)
-        status, bruto = pedir("GET", _caminho_chat(args.terminal))
-        agora = time.monotonic() - inicio
-        if status != 200:
-            print(f"   +{agora:.0f}s: GET .../chat = {status}: {mascarar(bruto.decode('utf-8', 'replace'))}")
-            continue
-        texto = bruto.decode("utf-8", errors="replace")
-        if not entregue and marca in texto:
-            entregue = True
-            print(f"   +{agora:.0f}s: a marca do envio apareceu na conversa (entregue).")
-        try:
-            dados = json.loads(texto)
-        except json.JSONDecodeError:
-            continue
-        estado = dados.get("status") if isinstance(dados, dict) else None
-        if estado is not None and (not estados or estados[-1] != estado):
-            estados.append(estado)
-            print(f"   +{agora:.0f}s: estado da conversa = {mascarar(json.dumps(estado, ensure_ascii=False))}")
-        for e in _entradas(dados):
-            chave = _chave_da_fala(e)
-            if chave in vistas:
+    try:
+        while time.monotonic() - inicio < ESPERA_RESPOSTA_S and not final:
+            time.sleep(2)
+            agora = time.monotonic() - inicio
+            try:
+                st, bruto = pedir("GET", _caminho_chat(args.terminal))
+            except Falha as e:
+                print(f"   +{agora:.0f}s: a leitura falhou ({e}); tento de novo.")
                 continue
-            vistas.add(chave)
-            _mostrar_fala(e)
-            if e.get("role") == "agent" and e.get("kind") == "final":
-                final = True
-    print()
-    print(f"Resumo: entregue={'sim' if entregue else 'não vi'}; resposta final do agente="
-          f"{'sim' if final else 'não chegou em ' + str(ESPERA_RESPOSTA_S) + ' s'}; estados vistos={estados}")
-    if not final:
-        print("Sem resposta final pelo chat: ou o modo chat está desligado neste terminal (rode 'chat-ligar'),")
-        print("ou o agente respondeu só na tela do terminal. Olhe o terminal de teste no Maestri.")
+            if st != 200:
+                print(f"   +{agora:.0f}s: GET .../chat = {st}: {mascarar(bruto.decode('utf-8', 'replace'))}")
+                continue
+            texto = bruto.decode("utf-8", errors="replace")
+            if not marca_vista and marca in texto:
+                marca_vista = True
+                print(f"   +{agora:.0f}s: a marca deste envio apareceu na conversa.")
+            try:
+                dados = json.loads(texto)
+            except json.JSONDecodeError:
+                continue
+            estado = dados.get("status") if isinstance(dados, dict) else None
+            if estado is not None and (not estados or estados[-1] != estado):
+                estados.append(estado)
+                print(f"   +{agora:.0f}s: estado da conversa = {mascarar(json.dumps(estado, ensure_ascii=False))}")
+            falas = _entradas(dados)
+            ultimo_usuario = max((i for i, e in enumerate(falas) if e.get("role") == "user"), default=-1)
+            for i, e in enumerate(falas):
+                chave = _chave_da_fala(e)
+                if chave in vistas:
+                    continue
+                vistas.add(chave)
+                _mostrar_fala(e)
+                if e.get("role") == "user":
+                    usuario_novo = True
+                # Só conta como resposta a ESTE envio: fala nova do agente, do tipo final,
+                # depois de uma fala nova do usuário (a nossa) e sem outra fala do usuário depois.
+                if (leitura_previa and usuario_novo and i > ultimo_usuario
+                        and e.get("role") == "agent" and e.get("kind") == "final"):
+                    final = True
+    finally:
+        print()
+        print(f"Resumo: POST={'erro, entrega incerta' if status is None else status}; "
+              f"marca na conversa={'sim' if marca_vista else 'não vi'}; "
+              f"nossa mensagem apareceu como fala do usuário={'sim' if usuario_novo else 'não vi'}; "
+              f"resposta final a este envio={'sim' if final else 'não vi em ' + str(ESPERA_RESPOSTA_S) + ' s'}; "
+              f"estados vistos={estados}")
+        if not leitura_previa:
+            print("Atenção: não li a conversa antes do envio, então não sei separar fala velha de fala nova.")
+        if not final:
+            print("Sem resposta final pelo chat: ou o modo chat está desligado neste terminal (rode 'chat-ligar'),")
+            print("ou o agente respondeu só na tela do terminal. Olhe o terminal de teste no Maestri.")
+
+
+_ID_APARELHO = re.compile(r"[A-Za-z0-9_-]{4,128}")
 
 
 def cmd_esquecer(args) -> None:
+    revogado = False
+    token = None
+    try:
+        pino = ler_pino()
+        token = cofre.ler(NOME_COFRE)
+        aparelho = pino.get("aparelho_id")
+        if token and isinstance(aparelho, str) and _ID_APARELHO.fullmatch(aparelho):
+            endereco, _ = achar_servidor(args.porta)
+            caminho = f"/api/devices/{urllib.parse.quote(aparelho, safe='')}"
+            status, bruto = requisitar(ConexaoFixada(endereco, args.porta, pino["chave_hex"]),
+                                       "DELETE", caminho, token=token)
+            if status in (200, 204):
+                depois, _ = requisitar(ConexaoFixada(endereco, args.porta, pino["chave_hex"]),
+                                       "GET", "/api/workspaces", token=token)
+                revogado = depois == 401
+                print("Pedi ao Maestri para revogar este aparelho, e ele aceitou."
+                      + (" Conferido: o token antigo já não vale." if revogado
+                         else f" Mas o token antigo ainda respondeu {depois}: confira na aba Dispositivos."))
+            else:
+                print(f"O Maestri não revogou este aparelho ({status}): "
+                      f"{mascarar(bruto.decode('utf-8', 'replace'))}")
+        else:
+            print("Sem token ou sem o identificador do aparelho: não dá para revogar pelo Wire.")
+    except (Falha, cofre.ErroCofre) as e:
+        print(f"Não consegui revogar pelo Wire: {e}")
+    finally:
+        token = None
     removido = cofre.remover(NOME_COFRE)
     print("Token apagado do Cofre." if removido else "Não havia token no Cofre.")
     try:
@@ -747,8 +849,8 @@ def cmd_esquecer(args) -> None:
         print(f"Arquivo {ARQUIVO_PINO.name} apagado.")
     except FileNotFoundError:
         print(f"Não havia arquivo {ARQUIVO_PINO.name}.")
-    print("No Maestri, se quiser, revogue também o dispositivo "
-          f"'{NOME_DISPOSITIVO}' em Configurações > Maestri Wire > aba Dispositivos.")
+    if not revogado:
+        print(f"REVOGUE à mão o aparelho '{NOME_DISPOSITIVO}': Configurações > aba Wire > Dispositivos.")
 
 
 def main() -> int:
@@ -763,17 +865,19 @@ def main() -> int:
                     help="lista mesmo se o dispositivo ainda estiver com Controle total")
     for nome, ajuda in (("chat-ler", "lê a conversa do terminal de teste (só leitura)"),
                         ("chat-ligar", "liga o modo chat no terminal de teste (pede confirmação)"),
+                        ("chat-desligar", "desliga o modo chat no terminal de teste (pede confirmação)"),
                         ("enviar-teste", "manda UMA frase fixa ao terminal de teste e espera a resposta")):
         px = sub.add_parser(nome, help=ajuda)
         px.add_argument("--terminal", required=True,
                         help=f"id do terminal chamado '{NOME_TESTE}', copiado do 'listar'")
-    sub.add_parser("esquecer", help="apaga o token do Cofre e o arquivo da chave")
+    sub.add_parser("esquecer", help="revoga este aparelho no Maestri e apaga o token e a chave guardada")
     args = p.parse_args()
     if not 1 <= args.porta <= 65535:
         print("A porta precisa estar entre 1 e 65535.")
         return 2
     acoes = {"estado": cmd_estado, "parear": cmd_parear, "listar": cmd_listar,
              "chat-ler": cmd_chat_ler, "chat-ligar": cmd_chat_ligar,
+             "chat-desligar": cmd_chat_desligar,
              "enviar-teste": cmd_enviar_teste, "esquecer": cmd_esquecer}
     try:
         acoes[args.comando](args)
@@ -786,6 +890,9 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nInterrompido. Nada mais foi enviado.")
         return 130
+    except Exception as e:  # noqa: BLE001 - sem traceback: ele poderia mostrar dado sensível
+        print(f"Problema inesperado ({type(e).__name__}): {mascarar(str(e))}")
+        return 1
     return 0
 
 

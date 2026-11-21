@@ -84,6 +84,28 @@ O Jarvis para sozinho em US$ 3 por dia e em US$ 0,50 por tarefa.
 O gasto do dia fica gravado, então fechar e abrir o Jarvis não zera a conta.
 O limite mensal do Console e o crédito vinculado são as outras duas camadas.
 
+## Como liberar uma pasta ou um programa
+
+O Jarvis só lista as pastas e só abre os programas que você liberou.
+A lista fica no arquivo `dados/config.json`, na pasta do projeto.
+Se o arquivo não existir, crie um com este formato:
+
+```json
+{
+  "pastas_liberadas": ["C:\\Users\\SeuNome\\Downloads"],
+  "apps": {
+    "bloco": {"nome": "Bloco de notas", "caminho": "C:\\Windows\\System32\\notepad.exe"}
+  }
+}
+```
+
+No arquivo, cada barra invertida do caminho é escrita duas vezes.
+Depois de mudar o arquivo, feche o Jarvis e abra de novo.
+Se o Jarvis recusar uma pasta ou um programa da lista, o motivo aparece nos avisos da janela.
+Nunca podem ser liberados: a pasta do próprio Jarvis, as pastas acima dela, o seu perfil inteiro, a pasta `AppData` e a raiz de um disco.
+Uma pasta que contém lugares de segredo, como `.ssh` ou `.env`, também é recusada.
+O Jarvis lista só nomes, tamanhos e datas; ele não abre os arquivos.
+
 ## Como ver e apagar a memória
 
 A memória fica num banco local, em `dados/jarvis.db`.

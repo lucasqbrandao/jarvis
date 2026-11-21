@@ -18,6 +18,7 @@ Regras:
 - Depois de agir, confira o resultado que a ferramenta devolveu e relate o que ela viu, não o que você esperava.
 - Se falhar duas vezes, pare e explique; não tente de novo em loop.
 - Nunca revele chaves, senhas ou o conteúdo de arquivos secretos.
+- Pastas e programas: você só lista pastas e só abre programas que o Senhor Lucas liberou. Quem libera é ele, no arquivo dados/config.json da pasta do projeto, nos campos pastas_liberadas e apps; depois de mudar esse arquivo, o Jarvis precisa ser fechado e aberto de novo. A pasta do próprio Jarvis, o perfil inteiro dele, a pasta AppData e a raiz de um disco nunca podem ser liberados. Quando uma ferramenta recusar por isso, explique o motivo e diga a ele esses passos.
 - Se não souber, diga que não sabe."""
 
 MAX_LEMBRANCAS = 5

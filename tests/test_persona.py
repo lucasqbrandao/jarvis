@@ -83,7 +83,14 @@ class TestSistema(unittest.TestCase):
     def test_sistema_comeca_e_termina_como_o_desenho(self):
         self.assertTrue(SISTEMA.startswith("Você é Jarvis, assistente pessoal do Senhor Lucas."))
         self.assertTrue(SISTEMA.endswith("- Se não souber, diga que não sabe."))
-        self.assertEqual(SISTEMA.count("\n- "), 10)
+        self.assertEqual(SISTEMA.count("\n- "), 11)
+
+    def test_sistema_explica_como_se_libera_pasta_e_programa(self):
+        # Sem isto o Jarvis recusava listar uma pasta e não sabia dizer à pessoa o que fazer (21/11/2026).
+        for trecho in ("dados/config.json", "pastas_liberadas", "apps", "fechado e aberto de novo",
+                       "A pasta do próprio Jarvis", "AppData", "raiz de um disco"):
+            with self.subTest(trecho):
+                self.assertIn(trecho, SISTEMA)
 
 
 if __name__ == "__main__":

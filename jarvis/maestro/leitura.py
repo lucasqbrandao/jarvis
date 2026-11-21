@@ -81,10 +81,12 @@ def ler_retrato(dados: object) -> Retrato:
         if not isinstance(entrada, dict):
             continue
         id_ = _texto(entrada.get("id"))  # A PROVAR NO M0: id
-        autor = _AUTORES.get(entrada.get("role"))  # A PROVAR NO M0: role
+        papel = _texto(entrada.get("role"))  # A PROVAR NO M0: role
+        autor = _AUTORES.get(papel) if papel is not None else None
         if not id_ or autor is None:
             continue
-        tipo = _TIPOS.get(entrada.get("kind"), "mensagem")  # A PROVAR NO M0: kind
+        especie = _texto(entrada.get("kind"))  # A PROVAR NO M0: kind
+        tipo = _TIPOS.get(especie, "mensagem") if especie is not None else "mensagem"
         texto = _texto(entrada.get("text"))  # A PROVAR NO M0: text
         if texto is None:
             texto = _juntar_segmentos(entrada.get("segments"))  # A PROVAR NO M0: segments

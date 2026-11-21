@@ -90,6 +90,17 @@ class TestLeitura(unittest.TestCase):
         self.assertEqual(r.falas[0].texto, "")
         self.assertIsNone(r.falas[0].marca)
 
+    def test_retrato_role_e_kind_que_nao_sao_texto_nao_levantam(self):
+        r = ler_retrato({"entries": [
+            {"id": "a", "role": ["x"], "text": "papel em lista"},
+            {"id": "b", "role": {"a": 1}, "text": "papel em objeto"},
+            {"id": "c", "role": "agent", "kind": {"a": 1}, "text": "tipo em objeto"},
+            {"id": "d", "role": "user", "kind": ["final"], "text": "tipo em lista"},
+        ]})
+        self.assertEqual([f.id for f in r.falas], ["c", "d"])
+        self.assertEqual([f.tipo for f in r.falas], ["mensagem", "mensagem"])
+        self.assertEqual([f.autor for f in r.falas], ["maestro", "voce"])
+
     def test_retrato_entries_e_correlations_que_nao_sao_listas(self):
         r = ler_retrato({"entries": "x", "correlations": {"a": 1}})
         self.assertEqual(r.falas, ())

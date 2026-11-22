@@ -2,10 +2,12 @@
 
 Três travas, nunca aninhadas na ordem contrária: `_trava_tarefa` (quem está rodando), `_cc` (a confirmação
 pendente) e `_cond_ev` (o buffer de eventos). Emitir um evento com `_cc` na mão é permitido; o inverso não.
+A quarta, `_trava_direto` (o envio direto ao Maestro), pode pegar `_cc` por dentro; nada a pega com `_cc` na mão.
 """
 from __future__ import annotations
 
 import copy
+import re
 import secrets
 import threading
 import time
@@ -29,7 +31,14 @@ _ESPERA_PARAR_S = 1.0
 _ESPERA_THREAD_S = 5.0
 _GRACA_THREAD_S = 1.0          # a tarefa já avisou que acabou; só falta a thread sair
 _MATURACAO_S = 0.7             # aprovação antes disso é o segundo clique de um clique duplo, não uma decisão
+_ESPERA_ENVIO_DIRETO_S = 3.0   # quanto encerrar() espera a linha do envio direto
 _MODOS = (MODO_SUPERVISIONADO, MODO_OBSERVAR)
+
+# Envio direto: "@maestro" no começo, seguido de dois-pontos, espaço ou quebra de linha, em qualquer caixa.
+# O fim do texto também casa, para "@maestro" sozinho ser recusado em vez de ir ao modelo.
+_PREFIXO_DIRETO = re.compile(r"@maestro(?:[ \t]*:[ \t]*|[ \t]+|\n|\Z)", re.IGNORECASE)
+_SEM_MENSAGEM_DIRETA = "Escreva a mensagem depois de @maestro."
+_OCUPADO_MAESTRO = "Já há um envio ao Maestro em andamento."
 
 _AVISO_CUSTO = "Não consegui somar o custo desta resposta ao gasto da sessão."
 _AVISO_ESTADO = "Não consegui atualizar o estado da tela."
@@ -139,6 +148,8 @@ class Sessao:
         # Cresce a cada parar() e nada a diminui: o envio ao Maestro confere se mudou antes do ponto sem volta.
         self._trava_paradas = threading.Lock()
         self._paradas = 0
+        self._trava_direto = threading.Lock()
+        self._thread_direto: threading.Thread | None = None
 
         if maestro is None:
             maestro = Maestro(ajuste=None, ponte=None, auditoria=auditoria, mascarar=mascarar)
@@ -224,6 +235,9 @@ class Sessao:
             raise ValueError("A mensagem está vazia.")
         if len(texto) > LIMITE_TEXTO:
             raise ValueError(f"A mensagem passa de {LIMITE_TEXTO} caracteres.")
+        direto = _PREFIXO_DIRETO.match(texto)
+        if direto is not None:
+            return self._enviar_direto(texto[direto.end():])
         with self._trava_tarefa:
             if self._tarefa_em_curso is not None:
                 raise Ocupado("Já há uma tarefa em andamento.")
@@ -425,6 +439,33 @@ class Sessao:
     def maestro_visao(self) -> dict:
         return self._maestro.visao()
 
+    def _enviar_direto(self, texto: str) -> str:
+        """`@maestro`: o texto vai ao Maestro como foi escrito, sem modelo, sem cartão e sem memória.
+
+        Não passa pelo portão: o serviço refaz o que ele faria (log antes, recusa sem log, conferência do
+        Parar pela geração). Não mexe na tarefa em curso, em `_parado` nem no histórico. O resultado chega
+        à página pelos eventos `maestro_envio`.
+        """
+        if not texto:
+            raise ValueError(_SEM_MENSAGEM_DIRETA)
+        with self._trava_direto:
+            anterior = self._thread_direto
+            if (anterior is not None and anterior.is_alive()) or self._cartao_do_maestro_aberto():
+                raise Ocupado(_OCUPADO_MAESTRO)
+            envio_id = "maestro-" + secrets.token_hex(6)
+            modo, simulacao = self.portao.modo, bool(self.portao.simulacao)
+            self._thread_direto = threading.Thread(
+                target=self._maestro.enviar, args=(texto,),
+                kwargs={"direto": True, "modo": modo, "simulacao": simulacao},   # enviar() nunca levanta
+                name="jarvis-maestro-envio", daemon=True)
+            self._thread_direto.start()
+        return envio_id
+
+    def _cartao_do_maestro_aberto(self) -> bool:
+        with self._cc:
+            p = self._pendencia
+            return p is not None and p.cancelada is None and p.pedido.ferramenta == "maestro_enviar"
+
     # ----- fim -----
 
     def encerrar(self) -> None:
@@ -437,6 +478,10 @@ class Sessao:
             thread = self._thread
             if thread is not None:
                 thread.join(_ESPERA_THREAD_S)
+            with self._trava_direto:
+                direto = self._thread_direto
+            if direto is not None:
+                direto.join(_ESPERA_ENVIO_DIRETO_S)  # o parar() acima já segura um envio que não saiu
             try:
                 self._maestro.encerrar()            # antes de fechar o banco
             finally:

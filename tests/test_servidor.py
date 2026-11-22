@@ -37,6 +37,8 @@ class SessaoFalsa:
             "desfazer_sempre": True,
             "hoje": {"agenda": []},
             "memoria_visao": {"fatos": []},
+            "maestro_visao": {"configurado": False, "estado": "sem_contato",
+                              "detalhe": "O Maestro não está preparado neste Jarvis.", "falas": []},
         }
         self.em_espera = threading.Event()
         self.liberar = threading.Event()
@@ -80,6 +82,9 @@ class SessaoFalsa:
 
     def memoria_visao(self):
         return self._chamar("memoria_visao")
+
+    def maestro_visao(self):
+        return self._chamar("maestro_visao")
 
 
 class BaseServidor(unittest.TestCase):

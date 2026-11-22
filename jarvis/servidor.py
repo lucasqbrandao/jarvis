@@ -39,6 +39,7 @@ _ROTAS_API = {                      # caminho -> (método, método do manipulado
     "/api/eventos": ("GET", "_rota_eventos"),
     "/api/hoje": ("GET", "_rota_hoje"),
     "/api/memoria": ("GET", "_rota_memoria"),
+    "/api/maestro": ("GET", "_rota_maestro"),
     "/api/mensagem": ("POST", "_rota_mensagem"),
     "/api/confirmar": ("POST", "_rota_confirmar"),
     "/api/parar": ("POST", "_rota_parar"),
@@ -321,6 +322,9 @@ class _Manipulador(BaseHTTPRequestHandler):
 
     def _rota_memoria(self, consulta, corpo):
         return 200, self.server.sessao.memoria_visao()
+
+    def _rota_maestro(self, consulta, corpo):
+        return 200, self.server.sessao.maestro_visao()
 
     def _rota_mensagem(self, consulta, corpo):
         try:

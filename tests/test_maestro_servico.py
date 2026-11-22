@@ -406,10 +406,17 @@ class TestEnvio(_Base):
         entregues = [d for d in self.eventos_de("maestro_envio") if d["situacao"] == "entregue"]
         self.assertIn(marca_antiga, [d["marca"] for d in entregues])
 
-    def test_duvida_sem_a_marca_na_conversa_libera_o_proximo(self):
+    def test_duvida_sem_a_marca_na_conversa_recusa_uma_vez_e_libera_o_proximo(self):
+        # Desenho §6, passo 6: o próximo envio fica travado até uma leitura RESOLVER a dúvida. Uma leitura que
+        # não acha a mensagem anterior não resolve: este envio é recusado, o dono olha, e o seguinte sai.
         self.maestro._duvida = {"marca": "marca-que-nunca-chegou", "texto": "x", "direto": True,
                                 "ids_antes": frozenset()}
+        primeiro = self.enviar("oi")
+        self.assertEqual(primeiro, {"resultado": "recusado", "motivo": (
+            "A mensagem anterior não apareceu na conversa. Olhe no Maestri; se ela não chegou, mande de novo.")})
+        self.assertEqual(self.posts(), [])
         self.assertEqual(self.enviar("oi")["resultado"], "entregue")
+        self.assertEqual(len(self.posts()), 1)
         self.assertNotIn("marca-que-nunca-chegou",
                          [d["marca"] for d in self.eventos_de("maestro_envio") if d["situacao"] == "entregue"])
 

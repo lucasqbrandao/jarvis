@@ -33,6 +33,8 @@ NAO_PREPARADO = "O Maestro não está preparado neste Jarvis."
 _AINDA_NAO_OLHEI = "Ainda não consegui olhar o Maestro."
 _NAO_SEI = "Não sei se a mensagem chegou. Não mande de novo antes de olhar a conversa."
 _CHAT_DESLIGADO = "O modo chat do terminal do Maestro está desligado. Sem ele eu só leio."
+_ANTERIOR_NAO_APARECEU = ("A mensagem anterior não apareceu na conversa. Olhe no Maestri; se ela não chegou, "
+                          "mande de novo.")
 
 _DETALHE_DO_ESTADO = {
     "livre": "O Maestro está livre.",
@@ -331,6 +333,10 @@ class Maestro:
             if self._achou(retrato, antiga["marca"], antiga["texto"], antiga["ids_antes"]):
                 self._fim({"marca": antiga["marca"], "mostrado": antiga["texto"], "direto": antiga["direto"]},
                           "entregue", "")
+            else:
+                # A leitura não resolveu a dúvida: este envio não sai, e o dono olha antes (desenho §6, passo 6).
+                # O seguinte sai: a dúvida fica a cargo dele, que viu esta recusa.
+                return self._fim(envio, "recusado", _ANTERIOR_NAO_APARECEU)
 
         # 8. O Maestri atende, fala a versão certa, o chat está ligado e o Maestro está livre.
         try:

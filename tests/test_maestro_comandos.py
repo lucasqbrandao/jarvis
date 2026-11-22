@@ -504,15 +504,43 @@ class TestArranque(_Base):
         vistos: dict = {}
 
         def olhar(sessao):
+            fim = time.monotonic() + 5
+            while time.monotonic() < fim and "não é o Maestri" not in sessao.maestro_visao()["detalhe"]:
+                time.sleep(0.02)
             vistos["visao"] = sessao.maestro_visao()
             vistos["linhas"] = [t.name for t in threading.enumerate() if t.name == "jarvis-maestro"]
 
         codigo, saida, _ = self.iniciar(olhar, quem_escuta=_quem_outro)
         self.assertEqual(codigo, 0, saida)
+        # A faixa aparece e diz o motivo; nada vai ao outro programa (desenho §6, "a faixa diz qual").
+        self.assertTrue(vistos["visao"]["configurado"])
         self.assertEqual(vistos["visao"]["estado"], "sem_contato")
         self.assertIn("não é o Maestri", vistos["visao"]["detalhe"])
-        self.assertEqual(vistos["linhas"], [])
+        self.assertEqual(vistos["linhas"], ["jarvis-maestro"])
         self.assertEqual(self.wire.pedidos, [])
+
+    def test_iniciar_antes_do_maestri_se_recupera_quando_ele_abre(self):
+        self.wire.adicionar_terminal(TERMINAL_2, nome="Maestro")
+        self.pareado(terminal_id=TERMINAL_2, terminal_nome="Maestro")
+        quem = {"agora": lambda _porta: {}}             # o Maestri ainda não abriu
+        vistos: dict = {}
+
+        def olhar(sessao):
+            fim = time.monotonic() + 5
+            while time.monotonic() < fim and "Ninguém escuta" not in sessao.maestro_visao()["detalhe"]:
+                time.sleep(0.02)
+            vistos["antes"] = sessao.maestro_visao()
+            vistos["pedidos_antes"] = list(self.wire.pedidos)
+            quem["agora"] = _quem_maestri                # o dono abre o Maestri; o Jarvis segue aberto
+            vistos["depois"] = sessao.maestro.atualizar()
+
+        codigo, saida, _ = self.iniciar(olhar, quem_escuta=lambda porta: quem["agora"](porta))
+        self.assertEqual(codigo, 0, saida)
+        self.assertTrue(vistos["antes"]["configurado"])
+        self.assertEqual(vistos["antes"]["estado"], "sem_contato")
+        self.assertIn("Ninguém escuta", vistos["antes"]["detalhe"])
+        self.assertEqual(vistos["pedidos_antes"], [])
+        self.assertEqual(vistos["depois"]["estado"], "livre")
 
     def test_iniciar_com_ajuste_invalido_abre_sem_maestro(self):
         self.cofre.itens[NOME_NO_COFRE] = self.wire.token

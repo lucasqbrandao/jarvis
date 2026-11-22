@@ -319,6 +319,23 @@ def _ponte(amb: _Ambiente, aj: Ajuste) -> Ponte:
                  conectar=lambda tempo_s: amb.conectar_wire(aj.porta, aj.chave_hex, tempo_s))
 
 
+def _ponte_do_arranque(amb: _Ambiente, aj: Ajuste) -> Ponte:
+    """A ponte do dia a dia. Até a conferência de quem escuta na porta passar uma vez, cada conexão a refaz
+    antes de abrir o soquete; enquanto falha, nada é aberto e o pedido sobe como `outro_programa`, com a frase
+    do motivo (a faixa diz qual). Assim o Jarvis aberto antes do Maestri se recupera quando ele abre."""
+    aprovada = threading.Event()
+
+    def conectar(tempo_s: float) -> http.client.HTTPConnection:
+        if not aprovada.is_set():
+            ok, frase = escuta.conferir(aj.porta, quem=amb.quem_escuta)
+            if not ok:
+                raise ErroWire("outro_programa", frase)
+            aprovada.set()
+        return amb.conectar_wire(aj.porta, aj.chave_hex, tempo_s)
+
+    return Ponte(credencial=_credencial_do_cofre(amb), conectar=conectar)
+
+
 def _maestro_do_arranque(caminhos: Caminhos, amb: _Ambiente) -> tuple[Maestro | None, str]:
     """O Maestro que a sessão recebe e um aviso para a sessão. Sem dados/maestro.json: nada (nem cofre nem rede)."""
     try:
@@ -329,9 +346,8 @@ def _maestro_do_arranque(caminhos: Caminhos, amb: _Ambiente) -> tuple[Maestro | 
         return maestro, f"O Maestro ficou desligado. {erro}"
     if aj is None:
         return None, ""
-    ok, frase = escuta.conferir(aj.porta, quem=amb.quem_escuta)
-    maestro = Maestro(ajuste=aj, ponte=_ponte(amb, aj) if ok else None, auditoria=Auditoria(caminhos.auditoria),
-                      mascarar=mascarar, aviso_inicial="" if ok else frase)
+    maestro = Maestro(ajuste=aj, ponte=_ponte_do_arranque(amb, aj), auditoria=Auditoria(caminhos.auditoria),
+                      mascarar=mascarar)
     return maestro, ""
 
 

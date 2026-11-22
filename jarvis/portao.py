@@ -356,6 +356,8 @@ class Portao:
         retorno = {"ok": True, "saida": saida, "frase": frase}
         if f.vira_pagina:
             retorno["virar_pagina"] = True
+            if f.aviso_pagina:
+                retorno["aviso_pagina"] = f.aviso_pagina
         problemas = []
         if sempre_nao_gravou:
             problemas.append(_PROBLEMA_SEM_SEMPRE)

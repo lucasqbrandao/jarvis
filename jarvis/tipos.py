@@ -24,6 +24,7 @@ class Ferramenta:
     prazo_s: float = 15.0
     frase_log: Callable[[dict], str] | None = None
     vira_pagina: bool = False
+    aviso_pagina: str | None = None     # com vira_pagina, o aviso ao virar a página no lugar do de esquecer
 
 
 @dataclass(frozen=True)

@@ -589,7 +589,7 @@ class TestEstado(BaseSessao):
         self.assertEqual(len(s.avisos), 1)
         self.assertTrue(s.avisos[0].startswith("pasta não liberada: C:\\ — "), s.avisos[0])
         self.assertEqual(s.estado()["avisos"], s.avisos)
-        self.assertEqual(len(s.portao.ferramentas()), 12)
+        self.assertEqual(len(s.portao.ferramentas()), 15)
 
     def test_sessao_expoe_o_portao(self):
         s = self.criar([])

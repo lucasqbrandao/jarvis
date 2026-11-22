@@ -29,6 +29,7 @@ TABELA_DO_DESENHO = {
     "buscar_memoria": V, "lembrar_fato": A, "corrigir_fato": A, "exportar_memoria": A, "esquecer": R,
     "listar_janelas": V, "uso_do_sistema": V, "janela_em_foco": V, "listar_pasta": V,
     "abrir_app": A, "organizar_janelas": A, "energia": R,
+    "maestro_estado": V, "maestro_ler": V, "maestro_enviar": R,
 }
 
 
@@ -84,7 +85,7 @@ class TestRegistro(BaseMontagem):
         avisos = self.montar()
         feitas = self.portao.ferramentas()
         self.assertEqual({f.nome: f.risco for f in feitas}, TABELA_V1)
-        self.assertEqual(len(feitas), 12)
+        self.assertEqual(len(feitas), 15)
         self.assertEqual([f.nome for f in feitas], list(TABELA_V1))
         self.assertEqual(avisos, [])
 
@@ -100,14 +101,14 @@ class TestRegistro(BaseMontagem):
         self.assertIn("ferramenta_extra", str(ctx.exception))
 
     def test_tabela_menor_reprova(self):
-        menor = dict(list(TABELA_DO_DESENHO.items())[:-1])           # sem "energia"
-        self.assertEqual(len(menor), 11)
+        menor = {k: v for k, v in TABELA_DO_DESENHO.items() if k != "energia"}   # sem "energia"
+        self.assertEqual(len(menor), 14)
         with mock.patch.object(ferramentas_pacote, "TABELA_V1", menor):
             with self.assertRaises(RegistroDivergente) as ctx:
                 self.montar()
         self.assertIn("energia", str(ctx.exception))
-        # montar não filtra pela tabela: as 12 foram registradas e uma sobrou
-        self.assertEqual(len(self.portao.ferramentas()), 12)
+        # montar não filtra pela tabela: as 15 foram registradas e uma sobrou
+        self.assertEqual(len(self.portao.ferramentas()), 15)
 
     def test_tabela_maior_reprova(self):
         maior = dict(TABELA_DO_DESENHO, ferramenta_fantasma=V)
@@ -132,7 +133,7 @@ class TestRegistro(BaseMontagem):
     def test_vermelhas_nao_tem_sempre(self):
         self.montar()
         vermelhas = [f for f in self.portao.ferramentas() if f.risco == R]
-        self.assertEqual(sorted(f.nome for f in vermelhas), ["energia", "esquecer"])
+        self.assertEqual(sorted(f.nome for f in vermelhas), ["energia", "esquecer", "maestro_enviar"])
         for f in vermelhas:
             self.assertIsNone(f.alvo, f.nome)
 
@@ -150,7 +151,7 @@ class TestRegistro(BaseMontagem):
         self.assertEqual(len(avisos), 2, avisos)
         self.assertTrue(avisos[0].startswith("pasta não liberada: C:\\ — "), avisos[0])
         self.assertTrue(avisos[1].startswith("app não liberado: terminal — "), avisos[1])
-        self.assertEqual(len(self.portao.ferramentas()), 12)
+        self.assertEqual(len(self.portao.ferramentas()), 15)
 
     def test_app_dentro_da_pasta_liberada_vira_aviso(self):
         pasta, exe = self.pasta_com_exe("livre")
@@ -160,7 +161,7 @@ class TestRegistro(BaseMontagem):
         self.assertTrue(avisos[0].startswith("app não liberado: bloco — "), avisos[0])
         abrir_app = next(f for f in self.portao.ferramentas() if f.nome == "abrir_app")
         self.assertIn("nenhum", abrir_app.descricao)         # o app ficou de fora
-        self.assertEqual(len(self.portao.ferramentas()), 12)
+        self.assertEqual(len(self.portao.ferramentas()), 15)
 
     def test_app_e_pasta_validos_entram_sem_aviso(self):
         pasta = self.base / "livre"

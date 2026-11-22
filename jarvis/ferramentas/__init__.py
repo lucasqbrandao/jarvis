@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jarvis.ferramentas import apps, energia, janelas, memoria_ft, organizar, pastas, sistema
+from jarvis.auditoria import Auditoria
+from jarvis.ferramentas import apps, energia, janelas, maestro_ft, memoria_ft, organizar, pastas, sistema
+from jarvis.maestro.servico import Maestro
+from jarvis.mascara import mascarar
 from jarvis.tipos import Risco
 
 TABELA_V1: dict[str, Risco] = {
@@ -19,6 +22,9 @@ TABELA_V1: dict[str, Risco] = {
     "abrir_app": Risco.AMARELO,
     "organizar_janelas": Risco.AMARELO,
     "energia": Risco.VERMELHO,
+    "maestro_estado": Risco.VERDE,
+    "maestro_ler": Risco.VERDE,
+    "maestro_enviar": Risco.VERMELHO,
 }
 
 
@@ -47,12 +53,16 @@ def conferir_registro(portao) -> None:
 
 
 def montar(portao, *, memoria, con, trava, caminhos, config, win, parado, estado_energia,
-           perfil: Path) -> list[str]:
-    """Cria as ferramentas com as sete fábricas, registra todas e confere o registro.
+           perfil: Path, maestro: Maestro | None = None) -> list[str]:
+    """Cria as ferramentas com as oito fábricas, registra todas e confere o registro.
+
+    Sem `maestro`, as três ferramentas do Maestro entram ligadas a um Maestro desligado (sem preparo).
 
     Devolve os avisos, em português, do que a configuração pediu e foi recusado.
     """
     avisos: list[str] = []
+    if maestro is None:
+        maestro = Maestro(ajuste=None, ponte=None, auditoria=Auditoria(caminhos.auditoria), mascarar=mascarar)
 
     liberadas: list[Path] = []
     for texto in config.pastas_liberadas:
@@ -77,6 +87,7 @@ def montar(portao, *, memoria, con, trava, caminhos, config, win, parado, estado
         *apps.criar(liberados, win, parado),
         *organizar.criar(win, parado),
         *energia.criar(win, estado_energia),
+        *maestro_ft.criar(maestro, modo=lambda: portao.modo, simulacao=lambda: bool(portao.simulacao)),
     ]
     # primeiro as da tabela, na ordem dela; depois as outras. Nunca se filtra: o que sobra é visto na conferência.
     posicao = {nome: n for n, nome in enumerate(TABELA_V1)}

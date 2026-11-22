@@ -21,7 +21,7 @@ _MAX_LEMBRANCAS = 5
 _TENTATIVAS_POR_PEDIDO = 3
 _ESPERAS_S = (2, 6)
 _LIMITE_RESULTADO = 6000
-_CHAVES_SO_DO_LACO = ("frase", "virar_pagina", "aviso")
+_CHAVES_SO_DO_LACO = ("frase", "virar_pagina", "aviso", "aviso_pagina")
 
 _AVISO_SEM_RESUMO = "A conversa ficou longa; comecei uma página nova sem resumo."
 _AVISO_SEM_RESPOSTA = "O modelo não respondeu nada desta vez."
@@ -63,6 +63,7 @@ class _Estado:
         self.inicio = len(historico)
         self.inicio_s = inicio_s
         self.virar_pagina = False
+        self.aviso_pagina: str | None = None   # o aviso ao virar a página; o de esquecer tem a vez
         self.retornos: list[dict] = []      # tool_result já montados da rodada de ferramentas em curso
 
 
@@ -310,6 +311,11 @@ class Laco:
                              "is_error": not ok})
             if resultado.get("virar_pagina"):
                 estado.virar_pagina = True
+                aviso = resultado.get("aviso_pagina")
+                if not isinstance(aviso, str) or not aviso:
+                    estado.aviso_pagina = _AVISO_ESQUECI
+                elif estado.aviso_pagina is None:
+                    estado.aviso_pagina = aviso
             if ok:
                 resumo = "simulado" if resultado.get("simulado") else "ok"
             else:
@@ -342,6 +348,6 @@ class Laco:
                 historico.append(_mensagem_assistente(_TEXTO_TAREFA_INTERROMPIDA))
             if estado.virar_pagina:
                 historico.clear()
-                self._emitir_seguro("aviso", {"texto": _AVISO_ESQUECI})
+                self._emitir_seguro("aviso", {"texto": estado.aviso_pagina or _AVISO_ESQUECI})
         finally:
             self._emitir_seguro("tarefa_fim", {"tarefa_id": estado.tarefa_id})

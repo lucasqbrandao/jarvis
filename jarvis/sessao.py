@@ -16,6 +16,7 @@ from pathlib import Path
 
 from jarvis.ferramentas import montar
 from jarvis.laco import Evento, Laco
+from jarvis.maestro.servico import Maestro
 from jarvis.mascara import mascarar, mascarar_objeto
 from jarvis.portao import MODO_OBSERVAR, MODO_SUPERVISIONADO, Decisao, Pedido, Portao
 
@@ -102,7 +103,8 @@ class Sessao:
                  con, trava, win, perfil: Path, parado: threading.Event, estado_energia,
                  nome_do_cerebro: str = "anthropic",
                  relogio: Callable[[], float] = time.monotonic,
-                 agora: Callable[[], datetime] = datetime.now):
+                 agora: Callable[[], datetime] = datetime.now,
+                 maestro: Maestro | None = None):
         self._config = config
         self._memoria = memoria
         self._gasto = gasto
@@ -134,6 +136,13 @@ class Sessao:
         self._historico: list[dict] = []
         self._encerrada = False
         self._trava_sempre = threading.Lock()
+        # Cresce a cada parar() e nada a diminui: o envio ao Maestro confere se mudou antes do ponto sem volta.
+        self._trava_paradas = threading.Lock()
+        self._paradas = 0
+
+        if maestro is None:
+            maestro = Maestro(ajuste=None, ponte=None, auditoria=auditoria, mascarar=mascarar)
+        self._maestro = maestro
 
         self.portao = Portao(
             auditoria=auditoria, sempre=sempre, parado=parado, confirmar=self._aguardar_confirmacao,
@@ -141,13 +150,14 @@ class Sessao:
             limite_sempre_por_tarefa=config.limite_sempre_por_tarefa, relogio=relogio, mascarar=mascarar)
         self.avisos = montar(self.portao, memoria=memoria, con=con, trava=trava, caminhos=caminhos,
                              config=config, win=win, parado=parado, estado_energia=estado_energia,
-                             perfil=perfil)
+                             perfil=perfil, maestro=maestro)
         self._laco = Laco(cerebro=_CerebroMascarado(cerebro),
                           cerebro_resumo=None if cerebro_resumo is None else _CerebroMascarado(cerebro_resumo),
                           portao=self.portao, gasto=gasto,
                           memoria=memoria, config=config, parado=parado, emitir=self._emitir_do_laco,
                           mascarar=mascarar, agora=agora, relogio=relogio)
         self._sempre_visto = self._pares_sempre()
+        maestro.ligar(emitir=self._emitir, paradas=self.geracao_de_parada)   # não cria linha de execução
 
     # ----- eventos -----
 
@@ -316,6 +326,8 @@ class Sessao:
     # ----- controles -----
 
     def parar(self) -> dict:
+        with self._trava_paradas:
+            self._paradas += 1
         self._parado.set()
         self._derrubar_pendente("parada", _ESPERA_PARAR_S)
         try:
@@ -325,6 +337,10 @@ class Sessao:
             self._avisar(_AVISO_CANCELAR)
         self._emitir_estado()
         return {"parado": True, "reinicio_cancelado": cancelou}
+
+    def geracao_de_parada(self) -> int:
+        with self._trava_paradas:
+            return self._paradas
 
     def definir_simulacao(self, ligada: bool) -> None:
         self._derrubar_pendente("recusada", _ESPERA_RESOLVER_S)
@@ -397,6 +413,18 @@ class Sessao:
     def memoria_visao(self) -> dict:
         return {"fatos": self._memoria.fatos(), "contagens": self._memoria.contagens()}
 
+    # ----- Maestro -----
+
+    @property
+    def maestro(self) -> Maestro:
+        return self._maestro
+
+    def iniciar_maestro(self) -> None:
+        self._maestro.iniciar()
+
+    def maestro_visao(self) -> dict:
+        return self._maestro.visao()
+
     # ----- fim -----
 
     def encerrar(self) -> None:
@@ -409,6 +437,9 @@ class Sessao:
             thread = self._thread
             if thread is not None:
                 thread.join(_ESPERA_THREAD_S)
-            if thread is None or not thread.is_alive():
-                with self._trava:
-                    self._con.close()               # sem isso o Windows não deixa apagar nem mover o banco
+            try:
+                self._maestro.encerrar()            # antes de fechar o banco
+            finally:
+                if thread is None or not thread.is_alive():
+                    with self._trava:
+                        self._con.close()           # sem isso o Windows não deixa apagar nem mover o banco

@@ -411,6 +411,17 @@ class TestConferirEAjuda(_Base):
         self.assertEqual(len(self._info(saida, "Maestro: terminal escolhido")), 1, saida)
         self.assertEqual(self.wire.pedidos, [])
 
+    def test_conferir_sem_ajuste_nao_le_o_cofre_do_maestro(self):
+        # restrição global: sem dados/maestro.json, nada lê o cofre (o `conferir` está nomeado nela)
+        self.cofre.itens[NOME_NO_COFRE] = self.wire.token
+        codigo, saida = self.rodar_maestro(["conferir"])
+        self.assertEqual(codigo, 0, saida)
+        self.assertNotIn(("ler", NOME_NO_COFRE), self.cofre.chamadas)
+        linha = self._info(saida, "Maestro: credencial no cofre")
+        self.assertEqual(len(linha), 1, saida)
+        self.assertIn("não (sem dados/maestro.json; pareie com maestro-parear)", linha[0])
+        self.assertNotIn(self.wire.token, saida)
+
     def test_conferir_com_pareamento_diz_o_terminal_sem_rede(self):
         self.pareado(terminal_id=TERMINAL_2, terminal_nome="Maestro da Empresa")
         codigo, saida = self.rodar_maestro(["conferir"])

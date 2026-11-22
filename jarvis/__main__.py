@@ -793,16 +793,12 @@ def _conferir(amb: _Ambiente) -> int:
     navegador = janela.achar_navegador()
     informativas.append(("Navegador para a janela", navegador.name if navegador else
                          "não achei o Edge nem o Chrome (o Jarvis vai mostrar o endereço para você abrir)"))
-    # Maestro: só o cofre e o arquivo de ajuste; nada vai à rede
-    try:
-        com_credencial = bool(amb.cofre.ler(NOME_NO_COFRE))
-        informativas.append(("Maestro: credencial no cofre",
-                             "sim" if com_credencial else "não (pareie com maestro-parear)"))
-    except (ErroCofre, ValueError) as erro:
-        informativas.append(("Maestro: credencial no cofre", f"não deu para saber: {erro}"))
+    # Maestro: só o cofre e o arquivo de ajuste; nada vai à rede. Sem dados/maestro.json, nem o cofre é lido.
+    sem_arquivo = False
     try:
         aj = ajuste_maestro.ler(caminhos.maestro)
         if aj is None:
+            sem_arquivo = True
             terminal = "nenhum (sem dados/maestro.json)"
         elif not aj.terminal_id:
             terminal = "nenhum ainda (escolha com maestro-preparar)"
@@ -810,6 +806,16 @@ def _conferir(amb: _Ambiente) -> int:
             terminal = _mostravel(aj.terminal_nome) or aj.terminal_id
     except AjusteInvalido as erro:
         terminal = f"o arquivo de ajuste não está certo: {erro}"
+    if sem_arquivo:
+        informativas.append(("Maestro: credencial no cofre",
+                             "não (sem dados/maestro.json; pareie com maestro-parear)"))
+    else:
+        try:
+            com_credencial = bool(amb.cofre.ler(NOME_NO_COFRE))
+            informativas.append(("Maestro: credencial no cofre",
+                                 "sim" if com_credencial else "não (pareie com maestro-parear)"))
+        except (ErroCofre, ValueError) as erro:
+            informativas.append(("Maestro: credencial no cofre", f"não deu para saber: {erro}"))
     informativas.append(("Maestro: terminal escolhido", terminal))
     informativas.append(("Avisos da sessão", "; ".join(avisos) if avisos else "nenhum"))
 

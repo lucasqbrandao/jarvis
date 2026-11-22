@@ -516,3 +516,33 @@ O que muda:
 - [ ] **Step 3: Escrever.** Frases curtas, uma ideia por frase, sem jargão sem explicar. É para um leigo.
 - [ ] **Step 4: Rodar a suíte inteira.** Inclui `test_repositorio_sem_segredo`.
 - [ ] **Step 5: Commit** — `git commit -m "docs(maestro): persona, guia de uso e roteiro ao vivo"`
+
+---
+
+## Desvios do plano e condições para o teste ao vivo (22/11)
+
+Construído no ramo `maestro`: 29 commits sobre `eebf226`, 1029 testes passando. **Nunca rodou contra o Maestri de verdade.**
+
+**Desvios aceitos**
+- O prazo de `maestro_enviar` não é 45 s: vem de `duracao_maxima_do_envio` (76 s com a ponte padrão). A ferramenta ganhou `espera_no_parar`: o portão não abandona um envio em curso.
+- A `Ponte` ganhou `interromper()`: ao encerrar a sessão, o pedido em curso é cortado.
+- `leitura.py` ganhou `ler_workspaces`. O que ficou fora de `leitura.py` está listado no roteiro ao vivo.
+- Depois do `POST`, só recusa provada vira "recusado"; todo 2xx é aceito; o resto é dúvida.
+- `needsAttention` nunca vira "livre" (revisão final, achado A1). A Tarefa 2 deste plano dizia o contrário.
+- A ponte nasce sempre que há ajuste e confere quem escuta a cada conexão; o Jarvis aberto antes do Maestri se recupera sozinho.
+- Sem preparo, `maestro_enviar` não abre cartão e `maestro_ler` não vira a página.
+
+**Pendências deixadas de propósito** (nenhuma crítica ou importante)
+- `@maestro,`, `@maestro.` e parecidos não valem como prefixo e vão ao modelo. Mudar isso muda o desenho: decisão do dono.
+- Pelo modelo, um envio em dúvida deixa duas linhas de resultado no log.
+- A frase "se ela não chegou, mande de novo" volta também ao modelo. O reenvio ainda exige o cartão vermelho.
+- Dois objetos de auditoria escrevem no mesmo arquivo no arranque.
+- Identificador de workspace com menos de 4 caracteres derruba a lista do `maestro-preparar`. Falha fechada.
+- A recusa "ocupado" do envio direto chega à página com a frase do Jarvis ocupado.
+- A máscara fica lenta com textos enormes que parecem chave privada.
+- Menores dos revisores por tarefa: nos arquivos `task-N-review-*.md` do livro de bordo.
+
+**Condições para o teste ao vivo**
+- Seguir `docs/MAESTRO-AO-VIVO.md` na ordem. A Parte 1 usa só o programa descartável.
+- Qualquer resposta diferente do esperado nas suposições A1 a A5 se conserta em `jarvis/maestro/leitura.py` antes de seguir.
+- O ramo só se junta ao `v1` depois dos portões ao vivo, e por decisão do dono.

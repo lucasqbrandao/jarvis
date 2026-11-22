@@ -147,7 +147,7 @@ def ler_erro(status: int, corpo: bytes) -> ErroWire:
         codigo = "indisponivel"
     else:
         codigo = "recusado"
-    return ErroWire(codigo, _FRASES_ERRO[codigo])
+    return ErroWire(codigo, _FRASES_ERRO[codigo], status=status)
 
 
 def ler_info(dados: object) -> dict:

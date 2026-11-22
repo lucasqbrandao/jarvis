@@ -285,11 +285,73 @@ class TestEnvio(_Base):
         self.assertEqual(resultado["motivo"], "Demorou demais para conferir o Maestro. Nada foi enviado.")
         self.assertEqual(self.posts(), [])
 
-    def test_post_recusado_pelo_wire_e_recusado(self):
+    def test_post_com_erro_do_servidor_vira_duvida(self):
+        # Um 5xx pode vir de um Wire que já gravou a mensagem: depois do POST, só "entregue" ou "não sei".
         self.wire.recusas = {"/prompt": (500, "internal", "boom")}
         resultado = self.enviar("oi")
-        self.assertEqual(resultado, {"resultado": "recusado", "motivo": "O Maestri está com problema agora."})
+        self.assertEqual(resultado, {"resultado": "duvida", "motivo": NAO_SEI})
         self.assertEqual(len(self.posts()), 1)
+        self.assertIsNotNone(self.maestro._duvida)
+        self.assertEqual(self.eventos_de("maestro_envio")[-1]["situacao"], "duvida")
+
+    def _post_grava_e_responde(self, status: int, corpo: bytes = b"") -> None:
+        """O Wire grava a mensagem na conversa e responde ao POST com `status` e `corpo`."""
+        original = self.wire._terminal
+
+        def grava_e_responde(metodo, terminal_id, acao, corpo_do_pedido):
+            resposta = original(metodo, terminal_id, acao, corpo_do_pedido)
+            if acao == "prompt":
+                return status, corpo
+            return resposta
+
+        self.wire._terminal = grava_e_responde
+
+    def test_post_aceito_com_outro_2xx_e_entregue(self):
+        for numero, status in enumerate((201, 202, 204), 1):
+            with self.subTest(status=status):
+                self._post_grava_e_responde(status, b"" if status == 204 else b'{"ok": true}')
+                resultado = self.enviar(f"mensagem {status}")
+                self.assertEqual(resultado, {"resultado": "entregue", "motivo": ""})
+                self.assertEqual(len(self.posts()), numero)
+                self.assertIsNone(self.maestro._duvida)
+                self.wire.responder(TERMINAL, "ok")   # o Maestro responde e volta a ficar livre
+
+    def test_post_que_gravou_e_respondeu_5xx_vira_duvida_e_nao_duplica(self):
+        self._post_grava_e_responde(500, b'{"error": {"code": "internal", "message": "boom"}}')
+        primeiro = self.enviar("primeira mensagem")
+        self.assertEqual(primeiro, {"resultado": "duvida", "motivo": NAO_SEI})
+        self.assertEqual(len(self.posts()), 1)
+        segundo = self.enviar("primeira mensagem")
+        self.assertNotEqual(segundo["resultado"], "entregue")
+        self.assertEqual(len(self.posts()), 1)           # a mesma mensagem não sai duas vezes
+
+    def test_post_com_resposta_grande_demais_vira_duvida(self):
+        self._post_grava_e_responde(200, b'"' + b"x" * (2 * 1024 * 1024) + b'"')
+        resultado = self.enviar("oi")
+        self.assertEqual(resultado, {"resultado": "duvida", "motivo": NAO_SEI})
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_post_recusado_com_4xx_e_recusado(self):
+        casos = [
+            (400, "badRequest", "x", "O Maestri recusou o pedido."),
+            (403, "forbidden", "nope", "O Maestri não deixou o Jarvis fazer isso."),
+            (409, "notRunning", "x", "O Maestro não está rodando agora."),
+            (429, "tooMany", "x", "O Maestri pediu para esperar um pouco."),
+        ]
+        for status, codigo, mensagem, frase in casos:
+            with self.subTest(status=status):
+                self.wire.recusas = {"/prompt": (status, codigo, mensagem)}
+                antes = len(self.posts())
+                resultado = self.enviar("oi")
+                self.assertEqual(resultado, {"resultado": "recusado", "motivo": frase})
+                self.assertEqual(len(self.posts()), antes + 1)
+                self.assertIsNone(self.maestro._duvida)
+
+    def test_post_recusado_com_nao_aceita_e_recusado(self):
+        self.wire.recusas = {"/prompt": (503, "notAcceptingMessages", "busy")}
+        resultado = self.enviar("oi")
+        self.assertEqual(resultado, {"resultado": "recusado", "motivo": "O Maestro não está aceitando mensagens agora."})
+        self.assertIsNone(self.maestro._duvida)
 
     def test_post_sem_marca_na_volta_vira_duvida(self):
         self.wire.conversas[TERMINAL]["enabled"] = True

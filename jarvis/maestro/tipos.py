@@ -11,12 +11,14 @@ class ErroWire(Exception):
 
     Códigos: sem_contato, chave_trocada, outro_programa, credencial, protocolo, formato,
     nao_rodando, nao_aceita, trancado, espera, indisponivel, proibido, nao_achado, recusado.
+    `status` é o código HTTP da resposta que virou este erro; `None` quando não houve resposta.
     """
 
-    def __init__(self, codigo: str, mensagem: str) -> None:
+    def __init__(self, codigo: str, mensagem: str, *, status: int | None = None) -> None:
         super().__init__(mensagem)
         self.codigo = codigo
         self.mensagem = mensagem
+        self.status = status
 
 
 @dataclass(frozen=True)

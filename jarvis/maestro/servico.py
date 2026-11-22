@@ -61,6 +61,19 @@ _RITMO_CALMO_S = 45.0
 _TETO_DA_ESPERA_S = 60.0
 _PRAZO_DO_JOIN_S = 3.0
 
+# Depois do POST, só estes casos provam que nada entrou: o Wire disse que não aceitou (os códigos que
+# o corpo do erro dá), ou o pedido nem saiu (credencial ausente, chave trocada, outro programa na porta).
+# Qualquer outra coisa (5xx, formato, resposta estranha, sem resposta) pode vir de um Wire que gravou.
+_RECUSA_DO_WIRE = frozenset({"nao_rodando", "nao_aceita"})
+_RECUSA_ANTES_DO_PEDIDO = frozenset({"credencial", "chave_trocada", "outro_programa"})
+
+
+def _nada_entrou(erro: ErroWire) -> bool:
+    status = getattr(erro, "status", None)
+    if status is not None:
+        return 400 <= status <= 499 or erro.codigo in _RECUSA_DO_WIRE
+    return erro.codigo in _RECUSA_ANTES_DO_PEDIDO
+
 
 class Maestro:
     def __init__(self, *, ajuste: Ajuste | None, ponte: Ponte | None, auditoria,
@@ -344,8 +357,8 @@ class Maestro:
         try:
             self._ponte.enviar(terminal, enviado, marca)
         except ErroWire as erro:
-            if erro.codigo != "sem_contato":
-                envio["postou"] = False  # o Wire respondeu e não aceitou: nada entrou
+            if _nada_entrou(erro):
+                envio["postou"] = False  # o Wire recusou o pedido, ou ele nem saiu: nada entrou
                 return self._fim(envio, "recusado", self._frase_do_erro(erro))
             self._marcar_duvida(envio, enviado, ids_antes)
             return self._fim(envio, "duvida", _NAO_SEI)

@@ -171,6 +171,36 @@ class TestPedidos(_Base):
         self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", "m-1"), "nao_aceita")
         self.assertEqual(len(self.wire.pedidos), 1)
 
+    def _responde_ao_terminal_com(self, acao_alvo: str, status: int, corpo: bytes) -> None:
+        original = self.wire._terminal
+
+        def responder(metodo, terminal_id, acao, corpo_do_pedido):
+            resposta = original(metodo, terminal_id, acao, corpo_do_pedido)
+            return (status, corpo) if acao == acao_alvo else resposta
+
+        self.wire._terminal = responder
+
+    def test_enviar_aceita_todo_2xx(self):
+        for status in (200, 201, 202, 204):
+            with self.subTest(status=status):
+                self._responde_ao_terminal_com("prompt", status, b"" if status == 204 else b"{}")
+                self.assertIsNone(self.ponte.enviar(TERMINAL, "olá", f"m-{status}"))
+
+    def test_mudar_chat_aceita_todo_2xx(self):
+        for status in (200, 201, 202, 204):
+            with self.subTest(status=status):
+                self._responde_ao_terminal_com("chat", status, b"" if status == 204 else b"{}")
+                self.assertIsNone(self.ponte.mudar_chat(TERMINAL, True))
+
+    def test_erro_de_resposta_guarda_o_status(self):
+        for status in (400, 404, 500):
+            with self.subTest(status=status):
+                self.wire.recusas = {"/prompt": (status, "x", "y")}
+                self.assertEqual(self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", "m-1")).status, status)
+        self.wire.fechar()
+        self.assertIsNone(self._erro(lambda: self._ponte(tempo_envio_s=0.2).enviar(TERMINAL, "olá", "m-1"),
+                                     "sem_contato").status)
+
     def test_recusas_viram_codigos(self):
         casos = [
             ((401, "unauthorized", "Missing or invalid token"), "credencial"),

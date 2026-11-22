@@ -33,6 +33,9 @@ _MARCA = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _CREDENCIAL = re.compile(r"[\x21-\x7e]{1,4096}")  # sem espaço, sem quebra de linha, só ASCII visível
 _TETO_DA_RESPOSTA = 2 * 1024 * 1024
 _TEMPO_DO_PAREAMENTO_S = 5.0
+# A PROVAR NO M0: o status de sucesso dos pedidos de escrita (POST do prompt, PUT do chat, DELETE do aparelho).
+# Todo 2xx conta como aceito: um envio aceito com 201, 202 ou 204 não pode virar "não enviado".
+_ACEITOS_NA_ESCRITA = tuple(range(200, 300))
 
 _CAMINHO_INFO = "/api/info"
 _CAMINHO_WORKSPACES = "/api/workspaces"
@@ -214,7 +217,7 @@ class Ponte:
         if not isinstance(marca, str) or not _MARCA.fullmatch(marca):
             raise ErroWire("formato", "A marca da mensagem não tem o formato esperado. Nada foi enviado.")
         self._pedir("POST", caminho, corpo={"text": texto, "clientMessageId": marca},
-                    tempo_s=self._tempo_envio_s)
+                    tempo_s=self._tempo_envio_s, aceitos=_ACEITOS_NA_ESCRITA)
 
     def terminais(self) -> list[dict]:
         lista = leitura.ler_workspaces(_json(self._pedir("GET", _CAMINHO_WORKSPACES), "áreas de trabalho"))
@@ -229,11 +232,11 @@ class Ponte:
         caminho = _PREFIXO_TERMINAL + _identificador(terminal_id) + _SUFIXO_CHAT
         if not isinstance(ligar, bool):
             raise ValueError("ligar precisa ser True ou False")
-        self._pedir("PUT", caminho, corpo={"enabled": ligar})
+        self._pedir("PUT", caminho, corpo={"enabled": ligar}, aceitos=_ACEITOS_NA_ESCRITA)
 
     def revogar(self, aparelho_id: str) -> None:
         caminho = _PREFIXO_APARELHO + _identificador(aparelho_id)
-        self._pedir("DELETE", caminho, aceitos=(200, 204))
+        self._pedir("DELETE", caminho, aceitos=_ACEITOS_NA_ESCRITA)
 
 
 def parear(conectar: Callable[[float], http.client.HTTPConnection], *, codigo: str | None = None,

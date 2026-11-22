@@ -811,6 +811,97 @@ def cmd_enviar_teste(args) -> None:
             print("ou o agente respondeu só na tela do terminal. Olhe o terminal de teste no Maestri.")
 
 
+def _lista_de_objetos(dados, chave_obrigatoria: str) -> list[dict]:
+    """Acha, até 3 níveis, a primeira lista de objetos que têm a chave pedida."""
+    def andar(no, fundo: int):
+        if fundo > 3:
+            return None
+        if isinstance(no, list):
+            if no and all(isinstance(x, dict) for x in no) and any(chave_obrigatoria in x for x in no):
+                return no
+            for x in no:
+                achou = andar(x, fundo + 1)
+                if achou is not None:
+                    return achou
+        elif isinstance(no, dict):
+            for v in no.values():
+                achou = andar(v, fundo + 1)
+                if achou is not None:
+                    return achou
+        return None
+    return andar(dados, 0) or []
+
+
+def _presets(pedir) -> list[dict]:
+    status, bruto = pedir("GET", "/api/agent-presets")
+    # Visto ao vivo em 22/11 (Maestri 0.31.3): cada preset tem id, name, agentType, isManager, isDefault.
+    return _lista_de_objetos(ler_json("/api/agent-presets", status, bruto), "isManager")
+
+
+def cmd_presets(args) -> None:
+    pedir = _sessao(args)
+    achados = _presets(pedir)
+    print(f"Presets de agente: {len(achados)}")
+    for p in achados:
+        print(f"   - {p.get('name', '?')}  | id {p.get('id', '?')}  | agente: {p.get('agentType', '?')}"
+              f"  | maestro: {p.get('isManager')}  | padrão: {p.get('isDefault')}")
+
+
+def cmd_criar_teste(args) -> None:
+    pedir = _sessao(args)
+    _exigir_controle_total(pedir)
+    if not _ID_APARELHO.fullmatch(args.preset or ""):
+        raise Falha("O id do preset tem formato estranho. Copie do comando 'presets'.")
+    preset = next((p for p in _presets(pedir) if str(p.get("id", "")).lower() == args.preset.lower()), None)
+    if preset is None:
+        raise Falha("Não achei esse preset. Rode 'presets' e copie o id de novo.")
+    if preset.get("isManager") is not False:
+        raise Falha(f"O preset '{preset.get('name')}' não serve: o Maestri precisa dizer que ele NÃO é Maestro. Parei.")
+    status, bruto = pedir("GET", "/api/workspaces")
+    lista = ler_json("/api/workspaces", status, bruto)
+    wss = [w for w in (lista.get("workspaces", []) if isinstance(lista, dict) else []) if isinstance(w, dict)]
+    if len(wss) != 1:
+        raise Falha(f"Esperava um workspace só e achei {len(wss)}. Parei sem criar nada.")
+    ws = urllib.parse.quote(str(wss[0].get("id", "")), safe="")
+    status, bruto = pedir("GET", f"/api/workspaces/{ws}/feed")
+    for t in _cartoes(ler_json("feed", status, bruto)):
+        if str(t.get("name", "")) == NOME_TESTE:
+            print("Já existe um terminal de teste, não crio outro: " + _linha_do_cartao(t))
+            return
+    print(f"Vou CRIAR no workspace '{wss[0].get('name')}' um terminal chamado '{NOME_TESTE}',")
+    print(f"com o preset '{preset.get('name')}' (sem modo Maestro). É mais um agente aberto.")
+    if input("Confirma? (s/N) ").strip().lower() not in ("s", "sim"):
+        print("Tudo bem. Nada foi criado.")
+        return
+    status, bruto = pedir("POST", f"/api/workspaces/{ws}/terminals",
+                          {"presetId": str(preset["id"]), "name": NOME_TESTE, "maestroMode": False}, tempo=30.0)
+    print(f"POST .../terminals respondeu {status}. Corpo (cortado): {mascarar(bruto.decode('utf-8', 'replace'))}")
+    if status not in (200, 201):
+        print("O Maestri não criou o terminal. Não tento de novo.")
+        return
+    time.sleep(5)
+    status, bruto = pedir("GET", f"/api/workspaces/{ws}/feed")
+    for t in _cartoes(ler_json("feed", status, bruto)):
+        if str(t.get("name", "")) == NOME_TESTE:
+            print("Criado: " + _linha_do_cartao(t))
+
+
+def cmd_encerrar_teste(args) -> None:
+    pedir = _sessao(args)
+    _exigir_controle_total(pedir)
+    cartao = _terminal_de_teste(pedir, args.terminal)
+    print("Vou ENCERRAR o processo do terminal de teste: " + _linha_do_cartao(cartao))
+    if input("Confirma? (s/N) ").strip().lower() not in ("s", "sim"):
+        print("Tudo bem. Nada foi mudado.")
+        return
+    _terminal_de_teste(pedir, args.terminal)   # confere de novo: o terminal pode ter mudado na espera
+    caminho = f"/api/terminals/{urllib.parse.quote(args.terminal, safe='')}/kill"
+    status, bruto = pedir("POST", caminho, {})
+    print(f"POST .../kill respondeu {status}. Corpo (cortado): {mascarar(bruto.decode('utf-8', 'replace'))}")
+    time.sleep(3)
+    print("Depois: " + _linha_do_cartao(_achar_cartao(pedir, args.terminal)))
+
+
 _ID_APARELHO = re.compile(r"[A-Za-z0-9_-]{4,128}")
 
 
@@ -854,9 +945,12 @@ def cmd_esquecer(args) -> None:
 
 
 def main() -> int:
+    global NOME_COFRE, ARQUIVO_PINO
     p = argparse.ArgumentParser(
         description="Sonda do Maestri Wire, só neste computador.")
     p.add_argument("--porta", type=int, default=7434, help="porta do Wire (padrão 7434)")
+    p.add_argument("--do-jarvis", action="store_true",
+                   help="usa o pareamento feito pelo 'python -m jarvis maestro-parear' (só para ler e testar)")
     sub = p.add_subparsers(dest="comando", required=True)
     sub.add_parser("estado", help="vê se a porta atende e mostra a chave de segurança")
     sub.add_parser("parear", help="pareia com código ou senha e guarda o token no Cofre")
@@ -870,15 +964,28 @@ def main() -> int:
         px = sub.add_parser(nome, help=ajuda)
         px.add_argument("--terminal", required=True,
                         help=f"id do terminal chamado '{NOME_TESTE}', copiado do 'listar'")
+    sub.add_parser("presets", help="lista os presets de agente (só leitura)")
+    pc = sub.add_parser("criar-teste", help=f"cria o terminal '{NOME_TESTE}' com um preset sem modo Maestro")
+    pc.add_argument("--preset", required=True, help="id do preset, copiado do 'presets'")
+    pe = sub.add_parser("encerrar-teste", help="encerra o processo do terminal de teste (pede confirmação)")
+    pe.add_argument("--terminal", required=True, help=f"id do terminal chamado '{NOME_TESTE}'")
     sub.add_parser("esquecer", help="revoga este aparelho no Maestri e apaga o token e a chave guardada")
     args = p.parse_args()
     if not 1 <= args.porta <= 65535:
         print("A porta precisa estar entre 1 e 65535.")
         return 2
+    if args.do_jarvis:
+        if args.comando in ("parear", "esquecer"):
+            print("Com --do-jarvis eu só leio e testo. Parear e esquecer são comandos do próprio Jarvis.")
+            return 2
+        NOME_COFRE = "Jarvis/maestri-wire"
+        ARQUIVO_PINO = Path("C:/Users/Pichau/projetos/Jarvis/dados/maestro.json")
     acoes = {"estado": cmd_estado, "parear": cmd_parear, "listar": cmd_listar,
              "chat-ler": cmd_chat_ler, "chat-ligar": cmd_chat_ligar,
              "chat-desligar": cmd_chat_desligar,
-             "enviar-teste": cmd_enviar_teste, "esquecer": cmd_esquecer}
+             "enviar-teste": cmd_enviar_teste, "esquecer": cmd_esquecer,
+             "presets": cmd_presets, "criar-teste": cmd_criar_teste,
+             "encerrar-teste": cmd_encerrar_teste}
     try:
         acoes[args.comando](args)
     except Falha as e:

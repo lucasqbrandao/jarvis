@@ -104,12 +104,9 @@ def classificar(retrato: Retrato) -> str:
     if situacao == "working":  # A PROVAR NO M0: working
         return "trabalhando"
     if situacao == "needsAttention":  # A PROVAR NO M0: needsAttention
-        for fala in reversed(retrato.falas):
-            if fala.tipo == "divisor":
-                continue
-            if fala.autor == "maestro" and fala.tipo == "final":
-                return "livre"
-            return "precisa"
+        # Sempre "precisa" até o M0 mostrar o que o sinal quer dizer (desenho §6: sinal duvidoso, recusa de
+        # envio). A última fala do chat não prova nada: pode ser um final antigo, e o Maestro ter parado
+        # depois num pedido de sim ou não que não nasceu do chat.
         return "precisa"
     # A PROVAR NO M0: interrupted, unavailable.notRunning, unavailable.unloaded
     if situacao == "interrupted" or situacao.startswith("unavailable"):

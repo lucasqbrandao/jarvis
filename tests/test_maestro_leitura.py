@@ -143,8 +143,10 @@ class TestLeitura(unittest.TestCase):
         casos = [
             (_retrato("idle"), "livre"),
             (_retrato("working"), "trabalhando"),
-            (_retrato("needsAttention", _fala("voce", "mensagem"), _fala("maestro", "final")), "livre"),
-            (_retrato("needsAttention", _fala("maestro", "final"), _fala("maestro", "divisor")), "livre"),
+            # needsAttention nunca vira "livre" antes de o M0 provar o sinal (desenho §6 e §8): a última fala
+            # do chat pode ser um final antigo, com o Maestro parado depois num pedido de sim ou não.
+            (_retrato("needsAttention", _fala("voce", "mensagem"), _fala("maestro", "final")), "precisa"),
+            (_retrato("needsAttention", _fala("maestro", "final"), _fala("maestro", "divisor")), "precisa"),
             (_retrato("needsAttention", _fala("maestro", "andamento")), "precisa"),
             (_retrato("needsAttention", _fala("voce", "mensagem")), "precisa"),
             (_retrato("needsAttention", _fala("maestro", "final"), _fala("voce", "mensagem")), "precisa"),

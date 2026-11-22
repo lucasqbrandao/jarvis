@@ -69,8 +69,8 @@ Se o Maestri não estiver na porta padrão, ponha `--porta N` logo depois do nom
 
 ### As cinco suposições
 
-Todas moram em `jarvis/maestro/leitura.py`.
-Se a resposta do Maestri for outra, o ajuste é só ali, e o teste da função muda junto (`tests/test_maestro_leitura.py`).
+Quase todas moram em `jarvis/maestro/leitura.py`; as que ficam fora estão listadas logo abaixo da tabela.
+Se a resposta do Maestri for outra, o ajuste é no lugar indicado, e o teste da função muda junto (`tests/test_maestro_leitura.py` ou `tests/test_maestro_wire.py`).
 
 | Suposição | O que olhar na saída | Se for outra, ajuste |
 |---|---|---|
@@ -84,6 +84,11 @@ Há mais três marcas `A PROVAR NO M0` no mesmo arquivo, fora da tabela:
 - `ler_info`: `capabilities` com `terminalChat`, `protocolVersion` e `role`. Veja o passo 3 (a linha "protocolo"). O Jarvis só aceita o protocolo 1 (`PROTOCOLO` em `jarvis/maestro/wire.py`).
 - `ler_pareamento`: `token`, `deviceId`, `role` e `protocolVersion` da resposta de `/pair`. Veja o passo 2.
 - `ler_workspaces`: a chave `workspaces`. Veja o passo 3.
+- O tipo dos identificadores (`id` das falas, dos terminais e dos workspaces, e `entryId`): o Jarvis aceita texto e também número inteiro, que ele lê como texto (`_id` em `leitura.py`). Os ids que vão num endereço também precisam caber no formato `_IDENTIFICADOR` de `jarvis/maestro/wire.py` (letras, números, `-` e `_`, de 4 a 128). Veja os passos 3 e 4.
+
+Fora de `leitura.py`, em `jarvis/maestro/wire.py`:
+- O status de cada pedido de escrita: o envio da frase (passo 6), ligar e desligar o modo chat (passos 5 e 7) e revogar o aparelho (passo 8). O Jarvis aceita qualquer 2xx (`_ACEITOS_NA_ESCRITA`). O programa de teste só aceita 200: se num desses passos ele disser "O servidor respondeu 201" (ou 202, ou 204), o Maestri aceitou com outro status. Anote, e no passo 6 olhe o terminal no Maestri antes de qualquer coisa, porque a frase pode ter chegado.
+- O pedido que confere a revogação: `GET /api/workspaces` (`conferir_credencial`), que exige credencial; o `/api/info` responde sem ela. O passo 8 do programa de teste confere do mesmo jeito.
 
 O programa de teste imprime só nomes de chaves e de estados.
 Não copie para o repositório nenhum texto de tela de terminal.

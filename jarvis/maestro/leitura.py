@@ -42,6 +42,13 @@ def _texto(valor: object) -> str | None:
     return valor if isinstance(valor, str) else None
 
 
+def _id(valor: object) -> str | None:
+    """Um identificador do Wire: texto, ou inteiro lido como texto (A PROVAR NO M0: o tipo dos ids)."""
+    if isinstance(valor, int) and not isinstance(valor, bool):
+        return str(valor)
+    return _texto(valor)
+
+
 def _lista(valor: object) -> list:
     return valor if isinstance(valor, list) else []
 
@@ -71,7 +78,7 @@ def ler_retrato(dados: object) -> Retrato:
     marcas: dict[str, str] = {}
     for ligacao in _lista(dados.get("correlations")):  # A PROVAR NO M0: correlations
         if isinstance(ligacao, dict):
-            entrada = _texto(ligacao.get("entryId"))  # A PROVAR NO M0: entryId
+            entrada = _id(ligacao.get("entryId"))  # A PROVAR NO M0: entryId
             marca = _texto(ligacao.get("clientMessageId"))  # A PROVAR NO M0: clientMessageId
             if entrada is not None and marca is not None:
                 marcas[entrada] = marca
@@ -80,7 +87,7 @@ def ler_retrato(dados: object) -> Retrato:
     for entrada in _lista(dados.get("entries")):  # A PROVAR NO M0: entries
         if not isinstance(entrada, dict):
             continue
-        id_ = _texto(entrada.get("id"))  # A PROVAR NO M0: id
+        id_ = _id(entrada.get("id"))  # A PROVAR NO M0: id
         papel = _texto(entrada.get("role"))  # A PROVAR NO M0: role
         autor = _AUTORES.get(papel) if papel is not None else None
         if not id_ or autor is None:
@@ -183,7 +190,7 @@ def ler_terminais(workspace: dict, painel: object) -> list[dict]:
         cartao = _cartao(item)
         if cartao is None:
             continue
-        id_ = _texto(cartao.get("id"))  # A PROVAR NO M0: id
+        id_ = _id(cartao.get("id"))  # A PROVAR NO M0: id
         if not id_:
             continue
         # Só estas chaves saem. Tela do terminal (preview, chatPreview) nunca é copiada.
@@ -204,8 +211,9 @@ def ler_terminais(workspace: dict, painel: object) -> list[dict]:
 def ler_workspaces(dados: object) -> list[dict]:
     if not isinstance(dados, dict):
         raise _erro_formato("áreas de trabalho")
-    # Cada item segue como veio; `ler_terminais` só lê dele `id` e `name`.
-    return [ws for ws in _lista(dados.get("workspaces")) if isinstance(ws, dict)]  # A PROVAR NO M0: workspaces
+    # Cada item segue como veio, com o `id` lido como texto; `ler_terminais` só lê dele `id` e `name`.
+    return [{**ws, "id": _id(ws.get("id"))}  # A PROVAR NO M0: workspaces[].id
+            for ws in _lista(dados.get("workspaces")) if isinstance(ws, dict)]  # A PROVAR NO M0: workspaces
 
 
 def ler_pareamento(dados: object) -> dict:

@@ -79,7 +79,8 @@ class TestLeitura(unittest.TestCase):
                 "texto solto",
                 None,
                 {"id": "a", "role": "robo", "text": "papel desconhecido"},
-                {"id": 5, "role": "user", "text": "id que nao e texto"},
+                {"id": 5.5, "role": "user", "text": "id que nao e texto nem inteiro"},
+                {"id": ["x"], "role": "user", "text": "id que e lista"},
                 {"id": "ok", "role": "user", "kind": "coisaNova", "text": 12},
             ],
             "correlations": ["lixo", {"entryId": "ok"}, {"entryId": "ok", "clientMessageId": 4}],
@@ -125,6 +126,17 @@ class TestLeitura(unittest.TestCase):
             {"id": "u1", "role": "user", "text": "a", "clientMessageId": "m-9"},
         ]})
         self.assertEqual(r.falas[0].marca, "m-9")
+
+    def test_id_inteiro_vira_texto(self):
+        # A PROVAR NO M0: o tipo do id. Um id numérico não pode descartar a fala inteira.
+        r = ler_retrato({"entries": [{"id": 7, "role": "user", "text": "a"},
+                                     {"id": True, "role": "agent", "text": "b"}],
+                         "correlations": [{"entryId": 7, "clientMessageId": "m-7"}]})
+        self.assertEqual([(f.id, f.marca) for f in r.falas], [("7", "m-7")])
+        ws = ler_workspaces({"workspaces": [{"id": 1001, "name": "Empresa"}]})
+        self.assertEqual(ws[0]["id"], "1001")
+        terminais = ler_terminais(ws[0], {"items": [{"terminal": {"id": 123456, "name": "Maestro"}}]})
+        self.assertEqual((terminais[0]["id"], terminais[0]["workspace_id"]), ("123456", "1001"))
 
     def test_texto_junta_segmentos(self):
         r = ler_retrato({"entries": [

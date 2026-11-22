@@ -157,14 +157,17 @@ class WireDeMentira:
                 return 200, bruto
         if caminho == "/pair" and metodo == "POST":
             return self._parear(corpo)
+        if metodo == "GET" and caminho == "/api/info":
+            # Público, como no Maestri (desenho §4, medido): sem credencial válida, só falta o papel.
+            dados = {"protocolVersion": self.protocolo, "capabilities": list(self.capacidades),
+                     "name": "PC-DE-TESTE"}
+            if autorizacao == "Bearer " + self.token:
+                dados["role"] = self.papel
+            return 200, self._json(dados)
         if autorizacao != "Bearer " + self.token:
             return self._erro(401, "unauthorized", "Missing or invalid token")
         partes = caminho.split("/")[1:]
         with self._trava:
-            if metodo == "GET" and caminho == "/api/info":
-                return 200, self._json({"protocolVersion": self.protocolo,
-                                        "capabilities": list(self.capacidades),
-                                        "role": self.papel, "name": "PC-DE-TESTE"})
             if metodo == "GET" and caminho == "/api/workspaces":
                 return 200, self._json({"workspaces": [{"id": i, "name": n}
                                                        for i, n in self.workspaces.items()]})

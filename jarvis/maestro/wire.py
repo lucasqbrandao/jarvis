@@ -219,6 +219,11 @@ class Ponte:
         self._pedir("POST", caminho, corpo={"text": texto, "clientMessageId": marca},
                     tempo_s=self._tempo_envio_s, aceitos=_ACEITOS_NA_ESCRITA)
 
+    def conferir_credencial(self) -> None:
+        """Um pedido que só passa com credencial válida (`GET /api/workspaces`; o `/api/info` é público).
+        A resposta é jogada fora. Credencial recusada sobe como `ErroWire("credencial", ...)`."""
+        self._pedir("GET", _CAMINHO_WORKSPACES)
+
     def terminais(self) -> list[dict]:
         lista = leitura.ler_workspaces(_json(self._pedir("GET", _CAMINHO_WORKSPACES), "áreas de trabalho"))
         terminais: list[dict] = []

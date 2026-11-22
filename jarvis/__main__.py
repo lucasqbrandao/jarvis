@@ -562,7 +562,8 @@ def _maestro_preparar(args: argparse.Namespace, amb: _Ambiente) -> int:
 
 
 def _revogar(amb: _Ambiente, aj: Ajuste) -> bool:
-    """Pede ao Maestri para revogar o próprio aparelho e confere: o pedido seguinte tem de dar `credencial`."""
+    """Pede ao Maestri para revogar o próprio aparelho e confere: um pedido que exige credencial tem de dar
+    `credencial` (o `/api/info` do Maestri responde sem credencial e não serve para conferir)."""
     ok, frase = escuta.conferir(aj.porta, quem=amb.quem_escuta)
     if not ok:
         _dizer(frase)                                      # a credencial não vai a outro programa
@@ -574,7 +575,7 @@ def _revogar(amb: _Ambiente, aj: Ajuste) -> bool:
         _dizer(erro.mensagem)
         return False
     try:
-        ponte.info()
+        ponte.conferir_credencial()
     except ErroWire as erro:
         return erro.codigo == "credencial"
     return False

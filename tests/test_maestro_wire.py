@@ -321,6 +321,14 @@ class TestPedidos(_Base):
         self.assertEqual([(p["metodo"], p["caminho"], p["corpo"]) for p in self.wire.pedidos],
                          [("DELETE", "/api/devices/dev-jarvis-01", None)])
 
+    def test_conferir_credencial_usa_pedido_que_exige_credencial(self):
+        self.assertIsNone(self.ponte.conferir_credencial())
+        self.assertEqual([(p["metodo"], p["caminho"]) for p in self.wire.pedidos], [("GET", "/api/workspaces")])
+        self._erro(self._ponte(credencial=lambda: "x" * 64).conferir_credencial, "credencial")
+
+    def test_info_e_publico_no_wire_de_mentira(self):
+        self.assertEqual(self._ponte(credencial=lambda: "x" * 64).info()["papel"], None)
+
     def test_exigir_compativel(self):
         self.assertIsNone(self.ponte.exigir_compativel())
         self.wire.protocolo = 2

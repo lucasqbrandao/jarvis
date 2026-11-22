@@ -353,6 +353,8 @@ class TestEsquecer(_Base):
         self.assertFalse(self.caminhos.maestro.exists())
         self.assertNotIn(self.wire.token, saida)
         self.assertNotIn("Dispositivos", saida)              # a revogação foi confirmada: nada a fazer à mão
+        # A conferência usa um pedido que exige credencial (o /api/info do Maestri é público).
+        self.assertEqual(self.metodos()[-1], ("GET", "/api/workspaces"))
 
     def test_esquecer_sem_revogacao_confirmada_ensina(self):
         self.wire.recusas["/api/devices/"] = (404, "notFound", "Not found")
@@ -396,6 +398,18 @@ class TestEsquecer(_Base):
         self.assertNotIn(NOME_NO_COFRE, self.cofre.itens)
         self.assertFalse(self.caminhos.maestro.exists())
         self.assertIn("Dispositivos", saida)
+
+
+class TestEsquecerSemRevogar(_Base):
+    wire_classe = WireDeMentira                             # o DELETE responde 204, mas o token segue valendo
+
+    def test_esquecer_com_credencial_que_ainda_vale_ensina(self):
+        self.pareado(terminal_id=TERMINAL_2, terminal_nome="Maestro")
+        codigo, saida = self.rodar_maestro(["maestro-esquecer"])
+        self.assertEqual(codigo, 0, saida)
+        self.assertIn("Dispositivos", saida)
+        self.assertNotIn(NOME_NO_COFRE, self.cofre.itens)
+        self.assertFalse(self.caminhos.maestro.exists())
 
 
 # ----- conferir e ajuda -----

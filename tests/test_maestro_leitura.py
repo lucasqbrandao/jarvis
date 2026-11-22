@@ -127,6 +127,15 @@ class TestLeitura(unittest.TestCase):
         ]})
         self.assertEqual(r.falas[0].marca, "m-9")
 
+    def test_marca_em_maiusculas_volta_em_minusculas(self):
+        # Medido ao vivo em 22/11/2026 (Maestri 0.31.3): a marca foi em minúsculas e voltou em MAIÚSCULAS, na
+        # própria fala. Quem compara (o serviço, a página) recebe a marca na forma em que o Jarvis a criou.
+        r = ler_retrato({"entries": [
+            {"id": "11B743DF-F850-48C4-A60C-F4E7DA6998FB", "role": "user", "kind": "message", "text": "a",
+             "clientMessageId": "F5CBA42F-26E0-4A15-A02B-0D96FEDA4CC2"},
+        ]})
+        self.assertEqual(r.falas[0].marca, "f5cba42f-26e0-4a15-a02b-0d96feda4cc2")
+
     def test_id_inteiro_vira_texto(self):
         # A PROVAR NO M0: o tipo do id. Um id numérico não pode descartar a fala inteira.
         r = ler_retrato({"entries": [{"id": 7, "role": "user", "text": "a"},

@@ -4,18 +4,24 @@ Fala HTTP sem TLS de propósito: a conexão é uma peça trocável da ponte (o d
 chave do servidor se testa à parte, em `test_maestro_tls.py`. Nada aqui toca a porta do Maestri
 de verdade. Toda resposta avisa `connection: close` e fecha, como a ponte espera.
 
-As formas das respostas seguem as suposições de `jarvis/maestro/leitura.py` (A PROVAR NO M0).
+As formas das respostas seguem `jarvis/maestro/leitura.py`. O que já foi medido ao vivo (Maestri 0.31.3,
+22/11/2026) está dito no lugar: a marca volta na própria fala e em MAIÚSCULAS, o retrato não tem
+`correlations`, e o `PUT` do chat devolve o retrato. Este servidor não pode ser mais bonzinho nem mais
+exigente que o Maestri de verdade: um teste verde aqui tem de valer lá.
 """
 from __future__ import annotations
 
 import http.client
 import http.server
 import json
+import re
 import secrets
 import threading
 import time
 
 WORKSPACE_PADRAO = "ws-empresa-01"
+# Lido no código do Maestri 0.31.3 (readPromptRequest): marca que não tem forma de UUID invalida o corpo.
+_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
 class _Servidor(http.server.ThreadingHTTPServer):
@@ -112,8 +118,7 @@ class WireDeMentira:
             cartao["chatPreview"] = {"entries": [{"text": tela}], "isWorking": False}
         self.terminais[terminal_id] = cartao
         self.onde[terminal_id] = workspace
-        self.conversas[terminal_id] = {"enabled": chat, "status": "idle", "entries": [],
-                                       "correlations": []}
+        self.conversas[terminal_id] = {"enabled": chat, "status": "idle", "entries": []}
 
     def responder(self, terminal_id: str, texto: str, tipo: str = "final") -> None:
         with self._trava:
@@ -199,17 +204,20 @@ class WireDeMentira:
                 cartao.setdefault("chatPreview", {"entries": [], "isWorking": False})
             else:
                 cartao.pop("chatPreview", None)
-            return 200, self._json({"ok": True})
+            return 200, self._json(conversa)  # medido ao vivo: o PUT devolve o retrato
         if acao == "prompt" and metodo == "POST":
             if not isinstance(corpo, dict) or not isinstance(corpo.get("text"), str):
                 return self._erro(400, "badRequest", "Bad request")
+            marca = corpo.get("clientMessageId")
+            if marca is not None and not (isinstance(marca, str) and _UUID.fullmatch(marca)):
+                return self._erro(400, "badRequest", "Bad request")
             if conversa["enabled"]:
-                entrada = self._novo_id()
-                conversa["entries"].append({"id": entrada, "role": "user", "kind": "message",
-                                            "text": corpo["text"]})
-                marca = corpo.get("clientMessageId")
-                if isinstance(marca, str):
-                    conversa["correlations"].append({"entryId": entrada, "clientMessageId": marca})
+                fala = {"id": self._novo_id(), "role": "user", "kind": "message", "text": corpo["text"]}
+                if marca is not None:
+                    # Medido ao vivo: o Jarvis mandou a marca em minúsculas e ela voltou na própria fala,
+                    # em MAIÚSCULAS. (No Maestri ela some da fala quando a janela de correlação passa.)
+                    fala["clientMessageId"] = marca.upper()
+                conversa["entries"].append(fala)
                 conversa["status"] = "working"
             return 200, self._json({"ok": True})
         return self._erro(404, "notFound", "Not found")

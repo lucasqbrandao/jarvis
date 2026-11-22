@@ -171,6 +171,16 @@ class TestEnvio(_Base):
         self.assertEqual(envio["marca"], self.posts()[0]["corpo"]["clientMessageId"])
         self.assertEqual((envio["texto"], envio["direto"]), ("oi", True))
 
+    def test_a_fala_que_volta_leva_a_marca_do_envio(self):
+        # Medido ao vivo em 22/11/2026: o Jarvis manda a marca em minúsculas e o Maestri a devolve em
+        # MAIÚSCULAS. A página casa a fala que volta com a bolha do envio pela marca: as duas têm de sair
+        # iguais, senão a mensagem aparece duas vezes.
+        self.assertEqual(self.enviar("oi")["resultado"], "entregue")
+        marca = self.posts()[0]["corpo"]["clientMessageId"]
+        self.assertEqual(self.wire.conversas[TERMINAL]["entries"][0]["clientMessageId"], marca.upper())
+        falas = [d for d in self.eventos_de("maestro_fala") if d["autor"] == "voce"]
+        self.assertEqual([d["marca"] for d in falas], [marca])
+
     def test_pelo_modelo_leva_a_marca(self):
         resultado = self.enviar("oi", direto=False)
         self.assertEqual(resultado["resultado"], "entregue")
@@ -373,8 +383,10 @@ class TestEnvio(_Base):
         original = self.wire._terminal
 
         def sem_correlacao(metodo, terminal_id, acao, corpo):
+            # No Maestri a marca some da fala quando a janela de correlação passa (ou quando ele reinicia).
             resposta = original(metodo, terminal_id, acao, corpo)
-            self.wire.conversas[TERMINAL]["correlations"] = []
+            for fala in self.wire.conversas[TERMINAL]["entries"]:
+                fala.pop("clientMessageId", None)
             return resposta
 
         self.wire._terminal = sem_correlacao
@@ -387,7 +399,7 @@ class TestEnvio(_Base):
         self.assertEqual(primeiro, {"resultado": "duvida", "motivo": NAO_SEI})
         self.assertEqual(self.eventos_de("maestro_envio")[-1]["situacao"], "duvida")
         marca_antiga = self.posts()[0]["corpo"]["clientMessageId"]
-        self.assertTrue(_esperar(lambda: self.wire.conversas[TERMINAL]["correlations"]))
+        self.assertTrue(_esperar(lambda: self.wire.conversas[TERMINAL]["entries"]))
         self.wire.atrasos = {}
 
         self.fora_do_ar[0] = True

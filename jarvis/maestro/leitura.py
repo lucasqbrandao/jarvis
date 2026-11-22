@@ -49,6 +49,17 @@ def _id(valor: object) -> str | None:
     return _texto(valor)
 
 
+def _marca(valor: object) -> str | None:
+    """A marca de um envio, na forma em que o Jarvis a cria: UUID em minúsculas.
+
+    Medido ao vivo em 22/11/2026 (Maestri 0.31.3): a marca vai em minúsculas e volta em MAIÚSCULAS. Quem
+    compara marcas (o serviço, para saber se a mensagem chegou; a página, para não mostrar a mensagem duas
+    vezes) recebe sempre esta forma.
+    """
+    texto = _texto(valor)
+    return texto.lower() if texto is not None else None
+
+
 def _lista(valor: object) -> list:
     return valor if isinstance(valor, list) else []
 
@@ -79,7 +90,7 @@ def ler_retrato(dados: object) -> Retrato:
     for ligacao in _lista(dados.get("correlations")):  # A PROVAR NO M0: correlations
         if isinstance(ligacao, dict):
             entrada = _id(ligacao.get("entryId"))  # A PROVAR NO M0: entryId
-            marca = _texto(ligacao.get("clientMessageId"))  # A PROVAR NO M0: clientMessageId
+            marca = _marca(ligacao.get("clientMessageId"))  # A PROVAR NO M0: clientMessageId
             if entrada is not None and marca is not None:
                 marcas[entrada] = marca
 
@@ -97,7 +108,7 @@ def ler_retrato(dados: object) -> Retrato:
         texto = _texto(entrada.get("text"))  # A PROVAR NO M0: text
         if texto is None:
             texto = _juntar_segmentos(entrada.get("segments"))  # A PROVAR NO M0: segments
-        marca = _texto(entrada.get("clientMessageId"))  # A PROVAR NO M0: clientMessageId
+        marca = _marca(entrada.get("clientMessageId"))  # medido ao vivo: vem na própria fala, em maiúsculas
         if marca is None:
             marca = marcas.get(id_)
         falas.append(Fala(id=id_, autor=autor, tipo=tipo, texto=texto, marca=marca))

@@ -18,6 +18,7 @@ from tests.wire_falso import WireDeMentira
 ARQUIVO_DA_PONTE = Path(__file__).resolve().parent.parent / "jarvis" / "maestro" / "wire.py"
 TERMINAL = "term-maestro-01"
 TELA = "LINHA-DA-TELA-QUE-NAO-PODE-SAIR"
+MARCA = "0b9f6c1e-5a7d-4e2b-9c3a-1f2e3d4c5b6a"  # o Maestri só aceita marca em forma de UUID
 
 
 class _Base(unittest.TestCase):
@@ -134,16 +135,18 @@ class TestPedidos(_Base):
         self.assertEqual(self.wire.pedidos[0]["metodo"], "GET")
 
     def test_enviar_manda_um_post_exato(self):
-        self.assertIsNone(self.ponte.enviar(TERMINAL, "olá", "m-1"))
+        marca = MARCA
+        self.assertIsNone(self.ponte.enviar(TERMINAL, "olá", marca))
         self.assertEqual(len(self.wire.pedidos), 1)
         pedido = self.wire.pedidos[0]
         self.assertEqual(pedido["metodo"], "POST")
         self.assertEqual(pedido["caminho"], f"/api/terminals/{TERMINAL}/prompt")
-        self.assertEqual(pedido["corpo"], {"text": "olá", "clientMessageId": "m-1"})
+        self.assertEqual(pedido["corpo"], {"text": "olá", "clientMessageId": marca})
         retrato = self.ponte.conversa(TERMINAL)
         self.assertEqual(retrato.situacao, "working")
+        # O Maestri devolve a marca em maiúsculas; a leitura a entrega como o Jarvis a mandou.
         self.assertEqual([(f.autor, f.texto, f.marca) for f in retrato.falas],
-                         [("voce", "olá", "m-1")])
+                         [("voce", "olá", marca)])
 
     def test_enviar_usa_o_prazo_de_envio(self):
         prazos: list[float] = []
@@ -154,13 +157,13 @@ class TestPedidos(_Base):
 
         ponte = self._ponte(conectar=conectar, tempo_s=4.0, tempo_envio_s=21.0)
         ponte.conversa(TERMINAL)
-        ponte.enviar(TERMINAL, "oi", "m-2")
+        ponte.enviar(TERMINAL, "oi", MARCA)
         self.assertEqual(prazos, [4.0, 21.0])
 
     def test_enviar_nao_repete_quando_o_wire_demora(self):
         self.wire.atrasos = {"/prompt": 1.5}
         ponte = self._ponte(tempo_envio_s=0.3)
-        self._erro(lambda: ponte.enviar(TERMINAL, "olá", "m-1"), "sem_contato")
+        self._erro(lambda: ponte.enviar(TERMINAL, "olá", MARCA), "sem_contato")
         self.wire.fechar()  # espera o servidor terminar o pedido atrasado
         posts = [p for p in self.wire.pedidos if p["metodo"] == "POST"]
         self.assertEqual(len(posts), 1)
@@ -168,7 +171,7 @@ class TestPedidos(_Base):
 
     def test_enviar_nao_repete_quando_o_wire_recusa(self):
         self.wire.recusas = {"/prompt": (503, "notAcceptingMessages", "busy")}
-        self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", "m-1"), "nao_aceita")
+        self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", MARCA), "nao_aceita")
         self.assertEqual(len(self.wire.pedidos), 1)
 
     def _responde_ao_terminal_com(self, acao_alvo: str, status: int, corpo: bytes) -> None:
@@ -184,7 +187,7 @@ class TestPedidos(_Base):
         for status in (200, 201, 202, 204):
             with self.subTest(status=status):
                 self._responde_ao_terminal_com("prompt", status, b"" if status == 204 else b"{}")
-                self.assertIsNone(self.ponte.enviar(TERMINAL, "olá", f"m-{status}"))
+                self.assertIsNone(self.ponte.enviar(TERMINAL, "olá", MARCA))
 
     def test_mudar_chat_aceita_todo_2xx(self):
         for status in (200, 201, 202, 204):
@@ -196,9 +199,9 @@ class TestPedidos(_Base):
         for status in (400, 404, 500):
             with self.subTest(status=status):
                 self.wire.recusas = {"/prompt": (status, "x", "y")}
-                self.assertEqual(self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", "m-1")).status, status)
+                self.assertEqual(self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", MARCA)).status, status)
         self.wire.fechar()
-        self.assertIsNone(self._erro(lambda: self._ponte(tempo_envio_s=0.2).enviar(TERMINAL, "olá", "m-1"),
+        self.assertIsNone(self._erro(lambda: self._ponte(tempo_envio_s=0.2).enviar(TERMINAL, "olá", MARCA),
                                      "sem_contato").status)
 
     def test_recusas_viram_codigos(self):
@@ -211,7 +214,7 @@ class TestPedidos(_Base):
         chamadas = [
             lambda: self.ponte.info(),
             lambda: self.ponte.conversa(TERMINAL),
-            lambda: self.ponte.enviar(TERMINAL, "olá", "m-1"),
+            lambda: self.ponte.enviar(TERMINAL, "olá", MARCA),
             lambda: self.ponte.mudar_chat(TERMINAL, True),
         ]
         for recusa, codigo in casos:
@@ -240,7 +243,7 @@ class TestPedidos(_Base):
         self.wire.fechar()
         ponte = self._ponte(tempo_s=0.2, tempo_envio_s=0.2)
         self._erro(ponte.info, "sem_contato")
-        self._erro(lambda: ponte.enviar(TERMINAL, "olá", "m-1"), "sem_contato")
+        self._erro(lambda: ponte.enviar(TERMINAL, "olá", MARCA), "sem_contato")
 
     def test_wire_que_demora_vira_sem_contato(self):
         self.wire.atrasos = {"/api/info": 0.5}
@@ -263,7 +266,7 @@ class TestPedidos(_Base):
         for estranho in estranhos:
             with self.subTest(identificador=estranho):
                 self._erro(lambda: self.ponte.conversa(estranho), "formato")
-                self._erro(lambda: self.ponte.enviar(estranho, "olá", "m-1"), "formato")
+                self._erro(lambda: self.ponte.enviar(estranho, "olá", MARCA), "formato")
                 self._erro(lambda: self.ponte.mudar_chat(estranho, True), "formato")
                 self._erro(lambda: self.ponte.revogar(estranho), "formato")
         self.assertEqual(self.wire.pedidos, [])
@@ -273,7 +276,7 @@ class TestPedidos(_Base):
         for marca in ("", None, 5, "m 1", "m\n1", "x" * 129):
             with self.subTest(marca=marca):
                 self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", marca), "formato")
-        self._erro(lambda: self.ponte.enviar(TERMINAL, None, "m-1"), "formato")
+        self._erro(lambda: self.ponte.enviar(TERMINAL, None, MARCA), "formato")
         self.assertEqual(self.wire.pedidos, [])
 
     def test_terminais_sem_tela(self):
@@ -324,7 +327,7 @@ class TestPedidos(_Base):
     def test_terminal_que_sumiu_vira_nao_achado(self):
         del self.wire.conversas[TERMINAL]
         self._erro(lambda: self.ponte.conversa(TERMINAL), "nao_achado")
-        self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", "m-1"), "nao_achado")
+        self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", MARCA), "nao_achado")
         self.assertEqual([p["metodo"] for p in self.wire.pedidos], ["GET", "POST"])
 
     def test_conferir_credencial_usa_pedido_que_exige_credencial(self):
@@ -397,7 +400,7 @@ class TestSemVazamento(_Base):
                 preparar()
                 for chamada in (self.ponte.info, self.ponte.exigir_compativel,
                                 lambda: self.ponte.conversa(TERMINAL),
-                                lambda: self.ponte.enviar(TERMINAL, "olá", "m-1"),
+                                lambda: self.ponte.enviar(TERMINAL, "olá", MARCA),
                                 self.ponte.terminais,
                                 lambda: self.ponte.mudar_chat(TERMINAL, False),
                                 lambda: self.ponte.revogar("dev-jarvis-01")):
@@ -452,7 +455,7 @@ class TestInterromper(_Base):
     def test_interromper_corta_o_post_em_curso(self):
         ponte = self._ponte(tempo_s=5.0, tempo_envio_s=30.0)
         self.wire.atrasos = {"/prompt": 2.5}
-        saida, linha = self._em_curso(lambda: ponte.enviar(TERMINAL, "oi", "m-1"))
+        saida, linha = self._em_curso(lambda: ponte.enviar(TERMINAL, "oi", MARCA))
         self._esperar_pedido("/prompt")
         ponte.interromper()
         linha.join(1.0)
@@ -465,7 +468,7 @@ class TestInterromper(_Base):
         ponte.interromper()
         ponte.interromper()                                  # de novo não faz mal
         for chamada in (ponte.info, lambda: ponte.conversa(TERMINAL),
-                        lambda: ponte.enviar(TERMINAL, "oi", "m-1")):
+                        lambda: ponte.enviar(TERMINAL, "oi", MARCA)):
             self._erro(chamada, "sem_contato")
         self.assertEqual(self.wire.pedidos, [])
 

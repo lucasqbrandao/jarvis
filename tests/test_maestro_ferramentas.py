@@ -17,10 +17,10 @@ from jarvis import mascara
 from jarvis.auditoria import Auditoria
 from jarvis.caminhos import Caminhos
 from jarvis.config import Config
-from jarvis.ferramentas import TABELA_V1
+from jarvis.ferramentas import TABELA_V1, maestro_ft
 from jarvis.maestro.ajuste import Ajuste
 from jarvis.maestro.crivo import MARCA_MODELO
-from jarvis.maestro.servico import Maestro
+from jarvis.maestro.servico import _ESPERA_DA_ENTREGA_S, _FOLGA_DO_PRAZO_S, Maestro
 from jarvis.maestro.wire import Ponte
 from jarvis.montagem import montar_sessao
 from jarvis.sessao import Sessao
@@ -171,6 +171,35 @@ class TestRegistro(_Base):
         estados = self.dados_de(self.ate_tipo(s, "maestro_estado"), "maestro_estado")
         self.assertEqual(estados[-1]["estado"], "livre")
 
+    @staticmethod
+    def _enviar_de(maestro: Maestro) -> Ferramenta:
+        ferramentas = maestro_ft.criar(maestro, modo=lambda: "supervisionado", simulacao=lambda: False)
+        return next(f for f in ferramentas if f.nome == "maestro_enviar")
+
+    def test_prazo_do_envio_cobre_os_passos_do_envio(self):
+        # Desenho §228: o prazo do portão é maior que a soma dos passos do envio. O último ponto de volta
+        # cai até (40 - folga) s depois do início; o POST leva até tempo_envio_s; a procura da entrega leva
+        # até a espera, mais uma pausa de 1 s e uma leitura (tempo_s) que começou antes do fim da espera.
+        auditoria = Auditoria(Caminhos.de(self.raiz).auditoria)
+        for tempo_s, tempo_envio_s in ((5.0, 30.0), (2.0, 2.0), (5.0, 60.0)):   # o padrão da Ponte vem primeiro
+            with self.subTest(tempo_s=tempo_s, tempo_envio_s=tempo_envio_s):
+                ponte = Ponte(credencial=lambda: self.wire.token, conectar=self.wire.conectar,
+                              registrar_segredo=lambda valor: None, tempo_s=tempo_s, tempo_envio_s=tempo_envio_s)
+                maestro = Maestro(ajuste=Ajuste(porta=self.wire.porta, terminal_id=TERMINAL, terminal_nome="Maestro"),
+                                  ponte=ponte, auditoria=auditoria, mascarar=mascara.mascarar)
+                soma = (40.0 - _FOLGA_DO_PRAZO_S) + tempo_envio_s + _ESPERA_DA_ENTREGA_S + 1.0 + tempo_s
+                prazo = self._enviar_de(maestro).prazo_s
+                self.assertGreater(prazo, soma)
+                self.assertGreaterEqual(prazo, 45.0)
+        sem_ponte = Maestro(ajuste=None, ponte=None, auditoria=auditoria, mascarar=mascara.mascarar)
+        self.assertEqual(self._enviar_de(sem_ponte).prazo_s, 45.0)
+
+    def test_enviar_nao_e_abandonado_pelo_parar(self):
+        maestro = self.novo_maestro()
+        self.assertIs(self._enviar_de(maestro).espera_no_parar, True)
+        ferramentas = maestro_ft.criar(maestro, modo=lambda: "supervisionado", simulacao=lambda: False)
+        self.assertEqual([f.nome for f in ferramentas if f.espera_no_parar], ["maestro_enviar"])
+
 
 class TestEnviar(_Base):
     def test_cartao_mostra_exatamente_o_que_sai(self):
@@ -244,6 +273,28 @@ class TestEnviar(_Base):
         retorno = self.resultados_ao_modelo(self.cerebros[-1])[0]
         self.assertIs(retorno["is_error"], True)
         self.assertIn("Não mande de novo", retorno["content"])
+
+    def test_parar_durante_o_post_nao_vira_parado(self):
+        # Review Focus 2 na ligação com o portão: o POST já saiu quando o dono aperta Parar.
+        self.wire.atrasos = {"/prompt": 0.8}
+        s = self.criar([resposta_ferramenta("maestro_enviar", {"texto": "Como está o projeto X?"}),
+                        resposta_texto("não deveria chegar")], maestro=self.novo_maestro())
+        pedido, seq = self.pedir(s, "Pergunte ao Maestro como anda aquilo")
+        self.assertTrue(s.confirmar(pedido["id"], True))
+        self.assertTrue(_esperar(lambda: len(self.posts()) == 1))   # o Wire recebeu e ainda não respondeu
+        s.parar()
+        eventos = self.fim(s, seq)
+        self.assertEqual(len(self.posts()), 1)
+        fim = [d for d in self.dados_de(eventos, "ferramenta_fim") if d["nome"] == "maestro_enviar"][-1]
+        self.assertNotIn("parado", fim["resumo"].lower())
+        self.assertTrue(fim["ok"], fim)                                # o Wire de mentira registra a fala
+        self.assertEqual(len(self.cerebros[-1].pedidos), 1)            # depois do Parar o modelo não é chamado
+        retornos = [b for m in s._historico if m["role"] == "user" and isinstance(m["content"], list)
+                    for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+        self.assertEqual(len(retornos), 1)                             # o que o modelo lê na próxima tarefa
+        self.assertIs(retornos[0]["is_error"], False)
+        self.assertIn("entregue", retornos[0]["content"])
+        self.assertNotIn("parado", retornos[0]["content"])
 
     def test_simulacao_nao_envia(self):
         s = self.criar([resposta_ferramenta("maestro_enviar", {"texto": "Como está o projeto X?"}),
@@ -353,6 +404,51 @@ class TestAvisoDaPagina(BaseLaco):
         avisos = self.eventos_de("aviso")
         self.assertEqual(len(avisos), 1)
         self.assertIn("Esqueci", avisos[0]["texto"])
+
+
+class TestEsperaNoParar(BaseLaco):
+    """`espera_no_parar` no portão: o Parar não abandona a chamada; só o prazo abandona."""
+
+    def _que_para_no_meio(self, nome: str, **kw) -> Ferramenta:
+        def executar(_args):
+            self.parado.set()                    # o dono aperta Parar com a ferramenta já rodando
+            time.sleep(0.2)
+            return {"resultado": "entregue"}
+        return self.ferramenta(nome, esquema=SEM_ARGS, executar=executar, **kw)
+
+    def test_espera_no_parar_devolve_o_resultado_real(self):
+        self.montar([], ferramentas=[self._que_para_no_meio("envio_teste", espera_no_parar=True)])
+        r = self.portao.rodar("envio_teste", {}, tarefa_id="t1")
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["saida"], {"resultado": "entregue"})
+
+    def test_sem_o_campo_o_parar_abandona_como_antes(self):
+        self.montar([], ferramentas=[self._que_para_no_meio("comum_teste")])
+        r = self.portao.rodar("comum_teste", {}, tarefa_id="t1")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["motivo"], "parado pela pessoa")
+        time.sleep(0.3)                          # a chamada abandonada termina antes do próximo teste
+
+    def test_espera_no_parar_ainda_respeita_o_prazo(self):
+        solta = threading.Event()
+        self.addCleanup(solta.set)
+        lenta = self.ferramenta("lenta_teste", esquema=SEM_ARGS, executar=lambda a: solta.wait(5) or {},
+                                prazo_s=0.2, espera_no_parar=True)
+        self.montar([], ferramentas=[lenta])
+        r = self.portao.rodar("lenta_teste", {}, tarefa_id="t1")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["motivo"], "tempo esgotado")
+
+    def test_parado_antes_de_comecar_nao_executa(self):
+        chamou = []
+        f = self.ferramenta("envio_teste", esquema=SEM_ARGS, executar=lambda a: chamou.append(1) or {},
+                            espera_no_parar=True)
+        self.montar([], ferramentas=[f])
+        self.parado.set()
+        r = self.portao.rodar("envio_teste", {}, tarefa_id="t1")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["motivo"], "parado pela pessoa")
+        self.assertEqual(chamou, [])
 
 
 if __name__ == "__main__":

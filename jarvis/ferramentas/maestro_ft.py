@@ -12,6 +12,9 @@ from jarvis.maestro.servico import Maestro
 from jarvis.tipos import Ferramenta, Risco
 
 PREFIXO_CARTAO = "Enviar ao Maestro: "
+PRAZO_DO_SERVICO_S = 40.0      # o prazo que o serviço recebe; o último ponto de volta cai 12 s antes dele
+PRAZO_MINIMO_S = 45.0          # o prazo do portão para maestro_enviar nunca fica abaixo deste
+_FOLGA_DO_PORTAO_S = 2.0       # além do pior caso do envio, para o portão nunca desistir antes do serviço
 AVISO_LEITURA = "Li a conversa com o Maestro. Para ela não ficar na minha memória, comecei uma página nova."
 
 _VAZIO = {"type": "object", "properties": {}, "additionalProperties": False}
@@ -38,10 +41,15 @@ def criar(maestro: Maestro, *, modo: Callable[[], str], simulacao: Callable[[], 
         return maestro.ler()
 
     def enviar(args: dict) -> dict:
-        resultado = maestro.enviar(args["texto"], direto=False, modo=modo(), simulacao=simulacao(), prazo_s=40.0)
+        resultado = maestro.enviar(args["texto"], direto=False, modo=modo(), simulacao=simulacao(),
+                                   prazo_s=PRAZO_DO_SERVICO_S)
         if resultado.get("resultado") == "entregue":
             return {"resultado": "entregue"}
         raise RuntimeError(resultado.get("motivo") or "A mensagem não foi enviada.")
+
+    # Desenho §228: o prazo do portão é maior que a soma dos passos do envio. Se o portão desistisse
+    # depois do POST, o modelo leria "tempo esgotado" em vez de "não sei se chegou".
+    prazo_enviar = max(PRAZO_MINIMO_S, maestro.duracao_maxima_do_envio(PRAZO_DO_SERVICO_S) + _FOLGA_DO_PORTAO_S)
 
     return [
         Ferramenta(
@@ -79,6 +87,9 @@ def criar(maestro: Maestro, *, modo: Callable[[], str], simulacao: Callable[[], 
             frase=lambda a: PREFIXO_CARTAO + maestro.conferir_texto(a["texto"], direto=False),
             frase_log=lambda a: f'mensagem ao Maestro, {len(a["texto"])} caracteres',
             alvo=None,
-            prazo_s=45.0,
+            prazo_s=prazo_enviar,
+            # O serviço confere o Parar antes do POST; depois dele o resultado é "entregue" ou "não sei
+            # se chegou", nunca "parado" (desenho §68 e §228).
+            espera_no_parar=True,
         ),
     ]

@@ -53,6 +53,7 @@ _FRASE_DO_ERRO = {
 
 _CORTE_DA_FALA = 1500
 _ESPERA_DA_ENTREGA_S = 10.0
+_PAUSA_DA_ENTREGA_S = 1.0
 _VEZES_DA_ENTREGA = 10
 _FOLGA_DO_PRAZO_S = 12.0
 _RITMO_RAPIDO_S = 3.0
@@ -200,6 +201,20 @@ class Maestro:
 
     # ----- o envio -----
 
+    def duracao_maxima_do_envio(self, prazo_s: float) -> float:
+        """Quanto `enviar(..., prazo_s=prazo_s)` pode levar, no pior caso, com esta ponte.
+
+        O último ponto de volta cai até `prazo_s - folga` depois do início (passado isso, recusa sem
+        enviar); o POST leva até `tempo_envio_s`; a procura da entrega para na primeira volta que
+        termina depois da espera, e essa volta é uma pausa mais uma leitura (`tempo_s`). Sem ponte,
+        nada é pedido e a recusa é imediata.
+        """
+        ponte = self._ponte
+        if ponte is None:
+            return 0.0
+        return ((prazo_s - _FOLGA_DO_PRAZO_S) + ponte.tempo_envio_s
+                + _ESPERA_DA_ENTREGA_S + _PAUSA_DA_ENTREGA_S + ponte.tempo_s)
+
     def enviar(self, texto: str, *, direto: bool, modo: str, simulacao: bool, prazo_s: float = 40.0) -> dict:
         """Manda `texto` ao Maestro uma vez. Nunca levanta. `texto` vem sem a marca."""
         envio = {"marca": "", "mostrado": texto if isinstance(texto, str) else "", "direto": bool(direto),
@@ -344,7 +359,7 @@ class Maestro:
                 self._aguardando_final = ids_antes
             fim = self._relogio() + _ESPERA_DA_ENTREGA_S
             for _ in range(_VEZES_DA_ENTREGA):
-                self._dormir(1.0)
+                self._dormir(_PAUSA_DA_ENTREGA_S)
                 try:
                     retrato = self._ponte.conversa(terminal)
                 except ErroWire:

@@ -412,7 +412,9 @@ class Portao:
         limite = time.monotonic() + f.prazo_s
         threading.Thread(target=corpo, name=f"jarvis-{f.nome}", daemon=True).start()
         while not fim.wait(0.05):
-            if self._parado.is_set():
+            # Com espera_no_parar, a própria ferramenta confere o Parar antes do ponto sem volta; depois
+            # dele, dizer "parado" seria falso, então o portão espera o resultado real (ou o prazo).
+            if self._parado.is_set() and not f.espera_no_parar:
                 return False, _MOTIVO_PARADO, _MOTIVO_PARADO
             if time.monotonic() >= limite:
                 return False, _MOTIVO_PRAZO, _MOTIVO_PRAZO

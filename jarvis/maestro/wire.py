@@ -105,6 +105,14 @@ class Ponte:
         self._tempo_s = tempo_s
         self._tempo_envio_s = tempo_envio_s
 
+    @property
+    def tempo_s(self) -> float:
+        return self._tempo_s
+
+    @property
+    def tempo_envio_s(self) -> float:
+        return self._tempo_envio_s
+
     def _pedir(self, metodo: str, caminho: str, *, corpo: dict | None = None,
                tempo_s: float | None = None, aceitos: tuple[int, ...] = (200,)) -> bytes:
         token = self._credencial()

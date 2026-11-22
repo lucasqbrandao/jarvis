@@ -25,6 +25,7 @@ class Ferramenta:
     frase_log: Callable[[dict], str] | None = None
     vira_pagina: bool = False
     aviso_pagina: str | None = None     # com vira_pagina, o aviso ao virar a página no lugar do de esquecer
+    espera_no_parar: bool = False       # o Parar não abandona a chamada em curso, só o prazo (ela confere o Parar)
 
 
 @dataclass(frozen=True)

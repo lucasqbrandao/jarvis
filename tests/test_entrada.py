@@ -436,10 +436,10 @@ class TestConferir(BaseEntrada):
         codigo, saida = self.rodar(["conferir"])
         self.assertEqual(codigo, 0, saida)
         linhas = self._linhas(saida)
-        self.assertEqual(len(linhas), 11, saida)                  # 7 obrigatórias e 4 informativas
+        self.assertEqual(len(linhas), 13, saida)                  # 7 obrigatórias e 6 informativas
         self.assertEqual([l for l in linhas if l.startswith("FALHOU")], [])
         self.assertEqual(len([l for l in linhas if l.startswith("OK")]), 7)
-        self.assertEqual(len([l for l in linhas if l.startswith("INFO")]), 4)
+        self.assertEqual(len([l for l in linhas if l.startswith("INFO")]), 6)
         self.assertEqual(self.cofre.itens, {})                    # o segredo de mentira foi apagado
 
     def test_conferir_usa_um_segredo_de_mentira_com_nome_proprio(self):

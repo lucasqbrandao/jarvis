@@ -66,6 +66,7 @@ _FOLGA_DO_PRAZO_S = 12.0
 _RITMO_RAPIDO_S = 3.0
 _RITMO_CALMO_S = 45.0
 _TETO_DA_ESPERA_S = 60.0
+_TETO_DA_ESPERA_DA_FINAL_S = 600.0  # depois de um envio, o ritmo rápido à espera da fala final dura no máximo isto
 _PRAZO_DO_JOIN_S = 3.0
 
 # Depois do POST, só estes casos provam que nada entrou: o Wire disse que não aceitou (os códigos que
@@ -122,6 +123,8 @@ class Maestro:
         self._vistas: set[str] = set()
         self._primeira_feita = False
         self._aguardando_final: frozenset[str] | None = None
+        self._aguardando_desde = 0.0
+        self._compativel_conferido = False  # só o acompanhador mexe
         self._ultima_espera = _RITMO_RAPIDO_S
 
         # Envio: trava que não espera, e o envio anterior em dúvida (só mexido com ela presa).
@@ -417,6 +420,7 @@ class Maestro:
         try:
             with self._trava:
                 self._aguardando_final = ids_antes
+                self._aguardando_desde = self._relogio()
             fim = self._relogio() + _ESPERA_DA_ENTREGA_S
             for _ in range(_VEZES_DA_ENTREGA):
                 if not self._encerrado:
@@ -441,6 +445,7 @@ class Maestro:
                         "ids_antes": ids_antes}
         with self._trava:
             self._aguardando_final = ids_antes
+            self._aguardando_desde = self._relogio()
 
     @staticmethod
     def _achou(retrato: Retrato, marca: str, texto: str, ids_antes: frozenset[str]) -> bool:
@@ -458,10 +463,23 @@ class Maestro:
         """Uma consulta à conversa. Devolve quantos segundos esperar até a próxima."""
         if not self.configurado:
             return _RITMO_CALMO_S
+        if not self._compativel_conferido:
+            # Desenho §7: ao abrir, confere a versão do protocolo e o chat de terminal, uma vez que dê certo.
+            try:
+                self._ponte.exigir_compativel()
+            except ErroWire as erro:
+                self._absorver_erro(erro)
+                espera = min(_TETO_DA_ESPERA_S, 2 * self._ultima_espera)
+                self._ultima_espera = espera
+                return espera
+            self._compativel_conferido = True
         if self._consultar() is None:
             espera = min(_TETO_DA_ESPERA_S, 2 * self._ultima_espera)
         else:
             with self._trava:
+                if (self._aguardando_final is not None
+                        and self._relogio() - self._aguardando_desde > _TETO_DA_ESPERA_DA_FINAL_S):
+                    self._aguardando_final = None  # o Maestro não respondeu pelo chat: volta ao ritmo calmo
                 depressa = self._estado == "trabalhando" or self._aguardando_final is not None
             espera = _RITMO_RAPIDO_S if depressa else _RITMO_CALMO_S
         self._ultima_espera = espera

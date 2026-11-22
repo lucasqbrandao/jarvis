@@ -617,6 +617,28 @@ class TestAcompanhador(_Base):
         self.wire.responder(TERMINAL, "feito")
         self.assertEqual(self.maestro._uma_volta(), 45.0)
 
+    def test_acompanhador_confere_a_versao_ao_abrir(self):
+        # Desenho §7: ao abrir, o Jarvis confere a versão do protocolo e a capacidade de chat.
+        self.wire.protocolo = 2
+        self.maestro._uma_volta()
+        self.assertEqual(self.maestro.estado(), {
+            "estado": "sem_contato", "detalhe": "O Maestri mudou de versão e eu não sei mais falar com ele."})
+        self.wire.protocolo = 1
+        self.maestro._uma_volta()
+        self.assertEqual(self.maestro.estado()["estado"], "livre")
+        infos = [p for p in self.wire.pedidos if p["caminho"] == "/api/info"]
+        self.maestro._uma_volta()
+        self.assertEqual(len([p for p in self.wire.pedidos if p["caminho"] == "/api/info"]), len(infos))
+
+    def test_ritmo_rapido_sem_fala_final_tem_teto(self):
+        # Se o Maestro nunca responde pelo chat, o Jarvis não consulta de 3 em 3 segundos até ser fechado.
+        self.assertEqual(self.enviar("oi")["resultado"], "entregue")
+        self.wire.conversas[TERMINAL]["status"] = "idle"
+        self.assertEqual(self.maestro._uma_volta(), 3.0)
+        self.agora[0] += 601.0
+        self.assertEqual(self.maestro._uma_volta(), 45.0)
+        self.assertEqual(self.maestro._uma_volta(), 45.0)
+
     def test_encerrar_mata_a_linha(self):
         self.maestro.iniciar()
         self.maestro.iniciar()

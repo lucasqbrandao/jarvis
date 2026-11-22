@@ -450,6 +450,8 @@ class Sessao:
         if not texto:
             raise ValueError(_SEM_MENSAGEM_DIRETA)
         with self._trava_direto:
+            if self._encerrada:
+                raise Ocupado("O Jarvis está fechando. Nada foi enviado ao Maestro.")
             anterior = self._thread_direto
             if (anterior is not None and anterior.is_alive()) or self._cartao_do_maestro_aberto():
                 raise Ocupado(_OCUPADO_MAESTRO)

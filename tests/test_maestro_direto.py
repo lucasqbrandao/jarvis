@@ -175,6 +175,14 @@ class TestDireto(_BaseDireto):
         self.assertTrue(_esperar(lambda: not _linha_do_envio_viva()))
         self.assertEqual([p["corpo"]["text"] for p in self.posts()], ["primeira"])
 
+    def test_direto_recusado_depois_de_encerrar(self):
+        s = self.criar([], maestro=self.novo_maestro())
+        s.encerrar()
+        with self.assertRaises(Ocupado):
+            s.enviar("@maestro oi")
+        self.assertFalse(_linha_do_envio_viva())
+        self.assertEqual(self.posts(), [])
+
     def test_direto_respeita_observar_e_simulacao(self):
         s = self.criar([], maestro=self.novo_maestro())
         s.definir_modo("observar")

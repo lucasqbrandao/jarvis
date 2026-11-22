@@ -516,6 +516,18 @@ class TestAcompanhador(_Base):
         self.maestro.encerrar()
         self.assertTrue(_esperar(lambda: not any(t.name == "jarvis-maestro" for t in threading.enumerate()), 3.0))
 
+    def test_encerrar_corta_a_leitura_do_acompanhador(self):
+        # Restrição Global, com a ponte nos padrões de produção (leitura de até 5 s): uma leitura em curso
+        # não segura a linha do acompanhador depois de encerrar().
+        self.maestro = self._maestro(ponte=self._ponte(tempo_s=5.0, tempo_envio_s=30.0))
+        self.wire.atrasos = {"/chat": 4.0}
+        self.maestro.iniciar()
+        self.assertTrue(_esperar(lambda: any(p["caminho"].endswith("/chat") for p in self.wire.pedidos)))
+        inicio = time.monotonic()
+        self.maestro.encerrar()
+        self.assertLessEqual(time.monotonic() - inicio, 3.5)
+        self.assertFalse(any(t.name == "jarvis-maestro" and t.is_alive() for t in threading.enumerate()))
+
 
 # ----- o arquivo de ajuste -----
 

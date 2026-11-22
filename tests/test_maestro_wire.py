@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -365,6 +366,64 @@ class TestSemVazamento(_Base):
         for chamada in (self._ponte(tempo_s=0.2).info,
                         lambda: self._ponte(credencial=lambda: None).info()):
             self._erro(chamada)
+
+
+class TestInterromper(_Base):
+    """`interromper()` corta o pedido em curso e recusa os seguintes, sem esperar o prazo da ponte."""
+
+    def _em_curso(self, chamada) -> tuple[list, threading.Thread]:
+        saida: list = []
+
+        def rodar() -> None:
+            inicio = time.monotonic()
+            try:
+                chamada()
+                saida.append(("voltou", time.monotonic() - inicio))
+            except ErroWire as erro:
+                saida.append((erro.codigo, time.monotonic() - inicio))
+
+        linha = threading.Thread(target=rodar, name="teste-ponte-em-curso", daemon=True)
+        linha.start()
+        return saida, linha
+
+    def _esperar_pedido(self, trecho: str) -> None:
+        fim = time.monotonic() + 3.0
+        while time.monotonic() < fim:
+            if any(trecho in p["caminho"] for p in self.wire.pedidos):
+                return
+            time.sleep(0.01)
+        self.fail(f"o Wire não recebeu {trecho}")
+
+    def test_interromper_corta_a_leitura_em_curso(self):
+        ponte = self._ponte(tempo_s=5.0, tempo_envio_s=30.0)
+        self.wire.atrasos = {"/chat": 2.5}
+        saida, linha = self._em_curso(lambda: ponte.conversa(TERMINAL))
+        self._esperar_pedido("/chat")
+        ponte.interromper()
+        linha.join(1.0)
+        self.assertFalse(linha.is_alive())
+        self.assertEqual(saida[0][0], "sem_contato")
+        self.assertLess(saida[0][1], 1.5)
+
+    def test_interromper_corta_o_post_em_curso(self):
+        ponte = self._ponte(tempo_s=5.0, tempo_envio_s=30.0)
+        self.wire.atrasos = {"/prompt": 2.5}
+        saida, linha = self._em_curso(lambda: ponte.enviar(TERMINAL, "oi", "m-1"))
+        self._esperar_pedido("/prompt")
+        ponte.interromper()
+        linha.join(1.0)
+        self.assertFalse(linha.is_alive())
+        self.assertEqual(saida[0][0], "sem_contato")
+        self.assertEqual(len([p for p in self.wire.pedidos if p["metodo"] == "POST"]), 1)
+
+    def test_depois_de_interromper_nada_sai(self):
+        ponte = self._ponte()
+        ponte.interromper()
+        ponte.interromper()                                  # de novo não faz mal
+        for chamada in (ponte.info, lambda: ponte.conversa(TERMINAL),
+                        lambda: ponte.enviar(TERMINAL, "oi", "m-1")):
+            self._erro(chamada, "sem_contato")
+        self.assertEqual(self.wire.pedidos, [])
 
 
 class TestLinhasDeExecucao(unittest.TestCase):

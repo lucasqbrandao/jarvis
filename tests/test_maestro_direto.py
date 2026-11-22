@@ -262,6 +262,52 @@ class TestDireto(_BaseDireto):
         self.assertEqual([f["situacao"] for f in finais], ["duvida"])
         self.assertEqual(len(self.posts()), 1)
 
+    def _maestro_nos_padroes(self) -> Maestro:
+        """A ponte com os prazos de produção (leitura 5 s, POST 30 s) e a pausa de verdade."""
+        ponte = Ponte(credencial=lambda: self.wire.token, conectar=self.wire.conectar,
+                      registrar_segredo=lambda valor: None)
+        self.assertEqual((ponte.tempo_s, ponte.tempo_envio_s), (5.0, 30.0))
+        return Maestro(ajuste=Ajuste(porta=self.wire.porta, terminal_id=TERMINAL, terminal_nome="Maestro"),
+                       ponte=ponte, auditoria=Auditoria(Caminhos.de(self.raiz).auditoria),
+                       mascarar=mascara.mascarar)
+
+    def _encerrar_no_prazo(self, s: Sessao) -> None:
+        inicio = time.monotonic()
+        s.encerrar()
+        self.assertLessEqual(time.monotonic() - inicio, 3.5)
+        self.assertFalse(_linha_do_envio_viva())
+
+    def test_encerrar_com_post_atrasado_nos_padroes(self):
+        # Restrição Global: o POST está em voo (o Wire demora mais que os 3 s de espera) e a ponte espera
+        # até 30 s. encerrar() corta o pedido: a linha morre antes de encerrar() voltar, e o envio dá dúvida.
+        self.wire.atrasos = {"/prompt": 4.0}
+        s = self.criar([], maestro=self._maestro_nos_padroes())
+        s.enviar("@maestro oi")
+        self.assertTrue(_esperar(lambda: len(self.posts()) == 1))   # o POST saiu e o Wire ainda não respondeu
+        self._encerrar_no_prazo(s)
+        finais = self._finais(s.eventos(0, 0)["eventos"])
+        self.assertEqual([f["situacao"] for f in finais], ["duvida"])
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_encerrar_com_leitura_lenta_na_procura_nos_padroes(self):
+        # Restrição Global: o POST voltou e a leitura da procura da entrega está em curso, mais lenta que os
+        # 3 s de espera, mas dentro dos 5 s da ponte. encerrar() corta a leitura e o envio dá dúvida.
+        s = self.criar([], maestro=self._maestro_nos_padroes())
+        s.enviar("@maestro oi")
+        self.assertTrue(_esperar(lambda: len(self.posts()) == 1))
+        self.wire.atrasos = {"/chat": 4.0}
+
+        def leitura_depois_do_post() -> bool:
+            caminhos = [p["caminho"] for p in self.wire.pedidos]
+            depois = caminhos[caminhos.index(self.posts()[0]["caminho"]) + 1:]
+            return any(c.endswith("/chat") for c in depois)
+
+        self.assertTrue(_esperar(leitura_depois_do_post, 5.0))
+        self._encerrar_no_prazo(s)
+        finais = self._finais(s.eventos(0, 0)["eventos"])
+        self.assertEqual([f["situacao"] for f in finais], ["duvida"])
+        self.assertEqual(len(self.posts()), 1)
+
 
 class TestRotaMaestro(BaseServidor):
     def test_rota_maestro(self):

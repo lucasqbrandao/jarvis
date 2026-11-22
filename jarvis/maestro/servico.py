@@ -430,8 +430,18 @@ class Maestro:
             self._encerrado = True
         self._acordar.set()
 
-    def encerrar(self) -> None:
+    def interromper(self) -> None:
+        """Corta o pedido ao Wire em curso e recusa os próximos, sem esperar ninguém. Um envio que já fez
+        o POST termina em `duvida`; um que não fez, em `recusado`. Só serve para o fim do Jarvis."""
         self.avisar_encerramento()
+        try:
+            if self._ponte is not None:
+                self._ponte.interromper()
+        except Exception:
+            pass  # um defeito aqui não impede o resto do encerramento (as esperas e o banco)
+
+    def encerrar(self) -> None:
+        self.interromper()  # a leitura em curso do acompanhador não segura a linha até o prazo da ponte
         with self._trava:
             linha = self._linha
         if linha is not None and linha is not threading.current_thread():

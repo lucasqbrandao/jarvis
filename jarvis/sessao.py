@@ -32,6 +32,7 @@ _ESPERA_THREAD_S = 5.0
 _GRACA_THREAD_S = 1.0          # a tarefa já avisou que acabou; só falta a thread sair
 _MATURACAO_S = 0.7             # aprovação antes disso é o segundo clique de um clique duplo, não uma decisão
 _ESPERA_ENVIO_DIRETO_S = 3.0   # quanto encerrar() espera a linha do envio direto
+_FOLGA_ENVIO_DIRETO_S = 2.0    # dessa espera, quanto passa antes de cortar o pedido ao Wire em curso
 _MODOS = (MODO_SUPERVISIONADO, MODO_OBSERVAR)
 
 # Envio direto: "@maestro" no começo, seguido de dois-pontos, espaço ou quebra de linha, em qualquer caixa.
@@ -482,7 +483,12 @@ class Sessao:
                 direto = self._thread_direto
             self._maestro.avisar_encerramento()     # um envio que já saiu para de procurar a entrega
             if direto is not None:
-                direto.join(_ESPERA_ENVIO_DIRETO_S)  # o parar() acima já segura um envio que não saiu
+                # O parar() acima já segura um envio que não saiu. Um Wire rápido ainda deixa o envio
+                # terminar em `entregue`; passada a folga, o pedido em curso é cortado e a linha morre já.
+                direto.join(_FOLGA_ENVIO_DIRETO_S)
+                if direto.is_alive():
+                    self._maestro.interromper()
+                    direto.join(_ESPERA_ENVIO_DIRETO_S - _FOLGA_ENVIO_DIRETO_S)
             try:
                 self._maestro.encerrar()            # antes de fechar o banco
             finally:

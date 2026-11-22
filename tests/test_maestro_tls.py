@@ -9,11 +9,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
 from jarvis.maestro.escuta import EXE_DO_MAESTRI, conferir, quem_escuta
 from jarvis.maestro.tipos import ErroWire
+from jarvis.maestro.wire import Ponte
 from jarvis.maestro.tls import (
     ENDERECOS,
     conectar_fixado,
@@ -236,6 +238,7 @@ class _ServidorTls:
         self.soquete.listen(8)
         self.porta = self.soquete.getsockname()[1]
         self.recebido: list[bytes] = []
+        self.atraso = 0.0                      # segundos entre receber o pedido e responder
         self._trava = threading.Lock()
         self._fio = threading.Thread(target=self._rodar, daemon=True)
         self._fio.start()
@@ -253,6 +256,7 @@ class _ServidorTls:
                     with self._trava:
                         self.recebido.append(dados)
                     if dados:
+                        time.sleep(self.atraso)
                         corpo = b'{"ok": true}'
                         segura.sendall(
                             b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
@@ -343,6 +347,37 @@ class TestComServidorTls(unittest.TestCase):
         texto = ctx.exception.mensagem.replace(":", "").upper()
         self.assertNotIn(self.esperada.replace(":", ""), texto)
         self.assertIsNone(re.search(r"[0-9A-F]{32,}", texto))
+
+    def test_interromper_corta_o_pedido_em_curso_no_tls(self):
+        # A conexão de produção é TLS: `Ponte.interromper()` também corta a espera da resposta nela, sem
+        # esperar o prazo da ponte (aqui, 5 s, o padrão de leitura).
+        self.servidor.atraso = 3.0
+        ponte = Ponte(credencial=lambda: "credencial-de-teste",
+                      conectar=lambda tempo: conectar_fixado(self.servidor.porta, self.esperada, tempo),
+                      registrar_segredo=lambda valor: None)
+        saida: list = []
+
+        def pedir() -> None:
+            try:
+                ponte.info()
+                saida.append("voltou")
+            except ErroWire as erro:
+                saida.append(erro.codigo)
+
+        linha = threading.Thread(target=pedir, name="teste-tls-em-curso", daemon=True)
+        linha.start()
+        fim = time.monotonic() + 5.0
+        while time.monotonic() < fim:
+            with self.servidor._trava:
+                if any(self.servidor.recebido):
+                    break
+            time.sleep(0.01)
+        inicio = time.monotonic()
+        ponte.interromper()
+        linha.join(1.0)
+        self.assertFalse(linha.is_alive())
+        self.assertLess(time.monotonic() - inicio, 1.0)
+        self.assertEqual(saida, ["sem_contato"])
 
 
 if __name__ == "__main__":

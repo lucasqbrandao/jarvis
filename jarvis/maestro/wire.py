@@ -15,6 +15,8 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import socket
+import threading
 from collections.abc import Callable
 
 from jarvis import mascara
@@ -57,9 +59,59 @@ def _identificador(valor: object) -> str:
     return valor
 
 
+class _Vigia:
+    """As conexões em curso de uma ponte, para `interromper()` cortá-las de outra linha de execução."""
+
+    def __init__(self) -> None:
+        self._trava = threading.Lock()
+        self._em_curso: set[http.client.HTTPConnection] = set()
+        self._interrompida = False
+
+    def recusar_se_interrompida(self) -> None:
+        with self._trava:
+            if self._interrompida:
+                raise _sem_contato()
+
+    def entrar(self, conexao: http.client.HTTPConnection) -> None:
+        with self._trava:
+            if self._interrompida:
+                raise _sem_contato()
+            self._em_curso.add(conexao)
+
+    def sair(self, conexao: http.client.HTTPConnection) -> None:
+        with self._trava:
+            self._em_curso.discard(conexao)
+
+    def interromper(self) -> None:
+        with self._trava:
+            self._interrompida = True
+            conexoes = list(self._em_curso)
+        for conexao in conexoes:
+            soquete = getattr(conexao, "sock", None)
+            if soquete is None:
+                continue
+            # No Windows, desligar o soquete não acorda a leitura presa na outra linha; fechá-lo acorda. O
+            # `close()` do Python não fecha enquanto a resposta do http.client segura o soquete, então o
+            # descritor é solto do objeto (que não o fecha de novo) e fechado aqui. A outra linha recebe
+            # `OSError` na hora. Os métodos da classe base não mexem no estado do TLS.
+            try:
+                socket.socket.shutdown(soquete, socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                descritor = socket.socket.detach(soquete)
+            except OSError:
+                continue  # já fechado pela outra linha
+            if descritor >= 0:
+                try:
+                    socket.close(descritor)
+                except OSError:
+                    pass
+
+
 def _pedir(conectar: Callable[[float], http.client.HTTPConnection], tempo_s: float, metodo: str,
            caminho: str, *, token: str | None = None, corpo: dict | None = None,
-           aceitos: tuple[int, ...] = (200,)) -> bytes:
+           aceitos: tuple[int, ...] = (200,), vigia: _Vigia | None = None) -> bytes:
     """Um pedido, uma conexão, nenhuma repetição. Devolve o corpo cru de uma resposta aceita."""
     cabecalhos = {"Accept": "application/json", "Connection": "close"}
     if token is not None:
@@ -69,8 +121,14 @@ def _pedir(conectar: Callable[[float], http.client.HTTPConnection], tempo_s: flo
         dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
         cabecalhos["Content-Type"] = "application/json"
     conexao = None
+    if vigia is not None:
+        vigia.recusar_se_interrompida()
     try:
         conexao = conectar(tempo_s)  # ErroWire daqui (chave trocada, sem contato) passa como veio
+        if vigia is not None:
+            if getattr(conexao, "sock", None) is None:
+                conexao.connect()  # o soquete existe antes de a vigia saber da conexão
+            vigia.entrar(conexao)  # ErroWire se a ponte já foi interrompida: nada é mandado
         conexao.request(metodo, caminho, body=dados, headers=cabecalhos)
         resposta = conexao.getresponse()
         status = resposta.status
@@ -79,6 +137,8 @@ def _pedir(conectar: Callable[[float], http.client.HTTPConnection], tempo_s: flo
         raise _sem_contato() from None
     finally:
         if conexao is not None:
+            if vigia is not None:
+                vigia.sair(conexao)
             conexao.close()
     if len(bruto) > _TETO_DA_RESPOSTA:
         raise _formato("resposta grande demais")
@@ -104,6 +164,13 @@ class Ponte:
         self._registrar_segredo = registrar_segredo
         self._tempo_s = tempo_s
         self._tempo_envio_s = tempo_envio_s
+        self._vigia = _Vigia()
+
+    def interromper(self) -> None:
+        """Para sempre: corta o pedido em curso (ele sobe como `sem_contato`) e recusa os seguintes sem
+        abrir conexão. Não espera ninguém. É para o fim do Jarvis: a linha que esperava o Wire termina já,
+        e não quando o prazo da ponte (até `tempo_envio_s`) estourar."""
+        self._vigia.interromper()
 
     @property
     def tempo_s(self) -> float:
@@ -122,7 +189,8 @@ class Ponte:
             raise ErroWire("credencial", "A credencial do Maestri guardada no cofre não tem o formato esperado.")
         self._registrar_segredo(token)
         prazo = self._tempo_s if tempo_s is None else tempo_s
-        return _pedir(self._conectar, prazo, metodo, caminho, token=token, corpo=corpo, aceitos=aceitos)
+        return _pedir(self._conectar, prazo, metodo, caminho, token=token, corpo=corpo, aceitos=aceitos,
+                      vigia=self._vigia)
 
     def info(self) -> dict:
         return leitura.ler_info(_json(self._pedir("GET", _CAMINHO_INFO), "informações"))

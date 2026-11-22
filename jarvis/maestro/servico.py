@@ -360,13 +360,15 @@ class Maestro:
 
         resultado = self._ate_o_fim(envio, enviado, geracao=geracao, limite=limite, ids_antes=ids_antes)
 
-        # 13. Resultado no log, quando direto.
-        if direto:
-            try:
-                self._auditoria.registrar({"fase": "resultado", "id": marca, "ferramenta": "maestro_direto",
-                                           "resultado": resultado["resultado"]})
-            except Exception:
-                pass  # o que aconteceu com a mensagem não muda por causa do log
+        # 13. Resultado no log, nos dois jeitos: com a marca (o identificador que o Maestri guarda) e o tamanho
+        # do que saiu. Pelo modelo, o portão só grava o tipo da exceção, que não separa recusa de dúvida.
+        try:
+            self._auditoria.registrar({"fase": "resultado", "id": marca,
+                                       "ferramenta": "maestro_direto" if direto else "maestro_enviar",
+                                       "frase": f"mensagem ao Maestro, {len(enviado)} caracteres",
+                                       "resultado": resultado["resultado"]})
+        except Exception:
+            pass  # o que aconteceu com a mensagem não muda por causa do log
         return resultado
 
     def _ate_o_fim(self, envio: dict, enviado: str, *, geracao: int, limite: float,

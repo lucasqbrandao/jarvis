@@ -261,6 +261,11 @@ class TestEnviar(_Base):
                      if json.loads(l).get("fase") == "intencao" and json.loads(l).get("ferramenta") == "maestro_enviar"]
         self.assertEqual(len(intencoes), 1)
         self.assertIn("caracteres", intencoes[0]["frase"])
+        # O resultado do serviço leva a marca do envio, para achá-lo no histórico do Maestri.
+        marca = self.posts()[0]["corpo"]["clientMessageId"]
+        com_a_marca = [json.loads(l) for l in linhas if json.loads(l).get("id") == marca]
+        self.assertEqual([(l["fase"], l["ferramenta"], l["resultado"]) for l in com_a_marca],
+                         [("resultado", "maestro_enviar", "entregue")])
 
     def test_duvida_volta_como_erro_sem_convite_a_repetir(self):
         self.wire.atrasos = {"/prompt": 0.6}                 # a ponte desiste em 0,3 s, depois do POST

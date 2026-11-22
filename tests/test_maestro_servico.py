@@ -446,9 +446,24 @@ class TestEnvio(_Base):
         self.assertEqual(resultado, {"resultado": "recusado", "motivo": "Não consegui gravar o log. Nada foi enviado."})
         self.assertEqual(self.posts(), [])
 
-    def test_pelo_modelo_nao_grava_intencao(self):
+    def test_pelo_modelo_grava_so_o_resultado_com_a_marca(self):
+        # A intenção já foi gravada pelo portão; o resultado com a marca (o clientMessageId), não: sem ele,
+        # o log diria "falhou" de um envio que pode ter chegado, e não daria para achá-lo no Maestri.
         self.assertEqual(self.enviar("oi", direto=False)["resultado"], "entregue")
-        self.assertEqual(self.auditoria.linhas, [])
+        self.assertEqual(len(self.auditoria.linhas), 1)
+        linha = self.auditoria.linhas[0]
+        self.assertEqual(linha["fase"], "resultado")
+        self.assertEqual(linha["id"], self.posts()[0]["corpo"]["clientMessageId"])
+        self.assertEqual(linha["ferramenta"], "maestro_enviar")
+        self.assertEqual(linha["resultado"], "entregue")
+        self.assertEqual(linha["frase"], f"mensagem ao Maestro, {len(MARCA_MODELO + 'oi')} caracteres")
+
+    def test_pelo_modelo_duvida_vai_ao_log_como_duvida(self):
+        self.wire.atrasos = {"/prompt": 0.6}
+        self.maestro = self._maestro(ponte=self._ponte(tempo_envio_s=0.3))
+        self.assertEqual(self.enviar("oi", direto=False)["resultado"], "duvida")
+        self.assertEqual([(l["fase"], l["resultado"]) for l in self.auditoria.linhas], [("resultado", "duvida")])
+        self.assertEqual(self.auditoria.linhas[0]["id"], self.posts()[0]["corpo"]["clientMessageId"])
 
     def test_enviar_nunca_levanta(self):
         class PonteQuebrada:

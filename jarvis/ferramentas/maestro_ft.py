@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from jarvis.maestro.servico import Maestro
+from jarvis.maestro.crivo import Recusa
+from jarvis.maestro.servico import NAO_PREPARADO, Maestro
 from jarvis.tipos import Ferramenta, Risco
 
 PREFIXO_CARTAO = "Enviar ao Maestro: "
@@ -38,7 +39,14 @@ def criar(maestro: Maestro, *, modo: Callable[[], str], simulacao: Callable[[], 
         return maestro.atualizar()
 
     def ler(_args: dict) -> dict:
+        if not maestro.configurado:
+            raise Recusa(NAO_PREPARADO)  # sem leitura, a página não vira e o aviso não mente
         return maestro.ler()
+
+    def frase_do_cartao(args: dict) -> str:
+        if not maestro.configurado:
+            raise Recusa(NAO_PREPARADO)  # nem abre o cartão vermelho de um envio que não pode sair
+        return PREFIXO_CARTAO + maestro.conferir_texto(args["texto"], direto=False)
 
     def enviar(args: dict) -> dict:
         resultado = maestro.enviar(args["texto"], direto=False, modo=modo(), simulacao=simulacao(),
@@ -84,7 +92,7 @@ def criar(maestro: Maestro, *, modo: Callable[[], str], simulacao: Callable[[], 
                       "'não sei se chegou'; diga isso a ele e leia a conversa.",
             esquema=_ESQUEMA_ENVIAR,
             executar=enviar,
-            frase=lambda a: PREFIXO_CARTAO + maestro.conferir_texto(a["texto"], direto=False),
+            frase=frase_do_cartao,
             frase_log=lambda a: f'mensagem ao Maestro, {len(a["texto"])} caracteres',
             alvo=None,
             prazo_s=prazo_enviar,

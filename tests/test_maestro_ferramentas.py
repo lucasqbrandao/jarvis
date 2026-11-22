@@ -201,6 +201,33 @@ class TestRegistro(_Base):
         self.assertEqual([f.nome for f in ferramentas if f.espera_no_parar], ["maestro_enviar"])
 
 
+class TestSemPreparo(_Base):
+    def test_enviar_sem_preparo_nao_abre_cartao(self):
+        s = self.criar([resposta_ferramenta("maestro_enviar", {"texto": "Como está o projeto X?"}),
+                        resposta_texto("Não está preparado.")], maestro=None)
+        s.enviar("Pergunte ao Maestro como anda aquilo")
+        eventos = self.fim(s)
+        self.assertNotIn("confirmacao_pedida", [e["tipo"] for e in eventos])
+        fim = self.dados_de(eventos, "ferramenta_fim")[-1]
+        self.assertFalse(fim["ok"], fim)
+        retorno = self.resultados_ao_modelo(self.cerebros[-1])[0]
+        self.assertIs(retorno["is_error"], True)
+        self.assertIn("não está preparado", retorno["content"])
+        self.assertEqual(self.wire.pedidos, [])
+
+    def test_ler_sem_preparo_nao_vira_a_pagina(self):
+        s = self.criar([resposta_ferramenta("maestro_ler", {}), resposta_texto("Não está preparado.")],
+                       maestro=None)
+        s.enviar("O que o Maestro disse?")
+        eventos = self.fim(s)
+        retorno = self.resultados_ao_modelo(self.cerebros[-1])[0]
+        self.assertIs(retorno["is_error"], True)
+        self.assertIn("não está preparado", retorno["content"])
+        avisos = [d["texto"] for d in self.dados_de(eventos, "aviso")]
+        self.assertFalse(any("página nova" in a for a in avisos), avisos)
+        self.assertNotEqual(s._historico, [])                           # a página não virou
+
+
 class TestEnviar(_Base):
     def test_cartao_mostra_exatamente_o_que_sai(self):
         s = self.criar([resposta_ferramenta("maestro_enviar", {"texto": "Como está o projeto X?"}),

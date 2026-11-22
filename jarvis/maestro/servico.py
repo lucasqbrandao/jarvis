@@ -15,6 +15,7 @@ Maestro são só texto: nada do que ele escreve vira envio nem confirmação.
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -52,6 +53,8 @@ _FRASE_DO_ERRO = {
 }
 
 _CORTE_DA_FALA = 1500
+# O laço corta o resultado de uma ferramenta em 6.000 caracteres de JSON; sobra folga para o resto.
+_ORCAMENTO_DA_LEITURA = 4500
 _ESPERA_DA_ENTREGA_S = 10.0
 _PAUSA_DA_ENTREGA_S = 1.0
 _VEZES_DA_ENTREGA = 10
@@ -66,6 +69,20 @@ _PRAZO_DO_JOIN_S = 3.0
 # Qualquer outra coisa (5xx, formato, resposta estranha, sem resposta) pode vir de um Wire que gravou.
 _RECUSA_DO_WIRE = frozenset({"nao_rodando", "nao_aceita"})
 _RECUSA_ANTES_DO_PEDIDO = frozenset({"credencial", "chave_trocada", "outro_programa"})
+
+
+def _custo_em_json(valor: object) -> int:
+    return len(json.dumps(valor, ensure_ascii=False))
+
+
+def _cortar_para_caber(texto: str, limite: int) -> str:
+    """O maior começo de `texto` que, em JSON (com as aspas), cabe em `limite` caracteres."""
+    gasto = 2
+    for posicao, letra in enumerate(texto):
+        gasto += _custo_em_json(letra) - 2
+        if gasto > limite:
+            return texto[:posicao]
+    return texto
 
 
 def _nada_entrou(erro: ErroWire) -> bool:
@@ -134,16 +151,28 @@ class Maestro:
         return self.estado()
 
     def ler(self, limite: int = 12) -> dict:
+        """As últimas falas para o modelo. O laço corta o resultado de uma ferramenta pelo fim, então a
+        lista é montada da mais nova para a mais velha até o orçamento, e a mais nova entra sempre."""
         if self.configurado:
             self._consultar()
         with self._trava:
             falas = self._falas[-limite:] if limite > 0 else ()
-            return {
-                "estado": self._estado,
-                "detalhe": self._detalhe,
-                "falas": [{"autor": f.autor, "tipo": f.tipo,
-                           "texto": self._mascarar(f.texto)[:_CORTE_DA_FALA]} for f in falas],
-            }
+            escolhidas: list[dict] = []
+            gasto = 0
+            for fala in reversed(falas):
+                item = {"autor": fala.autor, "tipo": fala.tipo,
+                        "texto": self._mascarar(fala.texto)[:_CORTE_DA_FALA]}
+                custo = _custo_em_json(item)
+                if escolhidas and gasto + custo > _ORCAMENTO_DA_LEITURA:
+                    break
+                if not escolhidas and custo > _ORCAMENTO_DA_LEITURA:
+                    moldura = custo - _custo_em_json(item["texto"])
+                    item["texto"] = _cortar_para_caber(item["texto"], _ORCAMENTO_DA_LEITURA - moldura)
+                    custo = _custo_em_json(item)
+                escolhidas.append(item)
+                gasto += custo
+            escolhidas.reverse()
+            return {"estado": self._estado, "detalhe": self._detalhe, "falas": escolhidas}
 
     def visao(self, limite: int = 20) -> dict:
         with self._trava:

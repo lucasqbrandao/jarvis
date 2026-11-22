@@ -330,6 +330,32 @@ class TestLer(_Base):
             self.assertNotIn("esqueci", aviso.lower())
 
 
+    def test_ler_cabe_no_resultado_e_traz_a_fala_mais_nova(self):
+        # O laço corta o resultado de uma ferramenta em 6.000 caracteres pelo fim: as falas mais velhas
+        # não podem empurrar a resposta nova para fora.
+        for i in range(11):
+            self.wire.responder(TERMINAL, f"fala antiga {i:02d} " + "x" * 1400)
+        self.wire.responder(TERMINAL, "RESPOSTA-NOVA-8812")
+        s = self.criar([resposta_ferramenta("maestro_ler", {}), resposta_texto("Li.")], maestro=self.novo_maestro())
+        s.enviar("O que o Maestro disse?")
+        self.fim(s)
+        conteudo = self.resultados_ao_modelo(self.cerebros[-1])[0]["content"]
+        dados = json.loads(conteudo)                                     # chegou inteiro, sem corte
+        falas = [f["texto"] for f in dados["saida"]["falas"]]
+        self.assertEqual(falas[-1], "RESPOSTA-NOVA-8812")
+        self.assertGreater(len(falas), 1)
+        self.assertEqual(falas[:-1], sorted(falas[:-1]))                 # em ordem, da mais velha à mais nova
+        self.assertTrue(falas[-2].startswith("fala antiga 10"))
+
+    def test_ler_traz_a_fala_mais_nova_mesmo_enorme(self):
+        self.wire.responder(TERMINAL, "fala antiga")
+        self.wire.responder(TERMINAL, "\x01" * 5000)                     # cada um vira seis caracteres no JSON
+        lido = self.novo_maestro().ler()
+        self.assertEqual(len(lido["falas"]), 1)
+        self.assertTrue(lido["falas"][0]["texto"])
+        self.assertLessEqual(len(json.dumps(lido, ensure_ascii=False)), 5000)
+
+
 class TestSessao(_Base):
     def test_parar_aumenta_a_geracao(self):
         s = self.criar([], maestro=self.novo_maestro())

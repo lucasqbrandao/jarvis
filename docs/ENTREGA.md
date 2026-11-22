@@ -16,6 +16,8 @@ Se não achar nenhum dos dois, ele imprime o endereço no terminal, e você o ab
 Esse endereço leva um código de acesso que muda a cada vez que o Jarvis abre.
 Para conferir se o computador está pronto, rode `python -m jarvis conferir`.
 Cada linha do `conferir` diz OK ou FALHOU, e as linhas de informação dizem INFO.
+Duas linhas INFO falam do Maestro: se a credencial dele está no cofre e qual terminal foi escolhido.
+O `conferir` não abre conexão com o Maestri.
 
 ## Como parar
 
@@ -29,6 +31,9 @@ No terminal, Ctrl+C fecha o Jarvis, e antes de sair ele tenta cancelar um reiní
 Fechar o processo à força não faz isso: fechar a janela do terminal ou matar o processo não cancela um reinício já agendado.
 Para cancelar à mão, aperte Win+R, digite `shutdown /a` e aperte Enter.
 O reinício ou desligamento do Jarvis sempre é agendado com 60 segundos, para dar tempo de cancelar.
+Parar também segura uma mensagem ao Maestro que ainda não saiu.
+Uma mensagem que já saiu não volta, e Parar não para o Maestro.
+Para interromper o Maestro, abra o Maestri e aperte Esc no terminal dele.
 
 ## Como testar sem chave
 
@@ -106,6 +111,155 @@ Nunca podem ser liberados: a pasta do próprio Jarvis, as pastas acima dela, o s
 Uma pasta que contém lugares de segredo, como `.ssh` ou `.env`, também é recusada.
 O Jarvis lista só nomes, tamanhos e datas; ele não abre os arquivos.
 
+## Como falar com o Maestro
+
+### O que é
+
+O Maestro é o agente que coordena a empresa.
+Ele roda num terminal do Maestri.
+O Jarvis vira o seu teclado e a sua tela para ele.
+Você escreve na janela do Jarvis e lê as respostas ali.
+O Maestri pode ficar escondido na bandeja.
+O Jarvis fala com o Maestri pelo Wire, que é a porta local do Maestri.
+Essa porta fica neste computador, em `127.0.0.1`, e o padrão é a 7434.
+
+### Como preparar
+
+São três comandos, rodados por você no terminal.
+Faça isto com o Maestri aberto.
+
+1. `python -m jarvis maestro-parear`.
+O Maestri mostra um código de 6 dígitos na tela, em Configurações, na aba Wire.
+Digite o código quando o Jarvis pedir.
+Nada aparece enquanto você digita, e o código nunca passa pelo chat.
+O Jarvis confere que quem atende a porta é o Maestri instalado e guarda a impressão digital da chave dele.
+Se essa chave mudar um dia, o Jarvis para e avisa.
+O aparelho aparece no Maestri com o nome "Jarvis".
+2. `python -m jarvis maestro-preparar`.
+O Jarvis pergunta se pode pedir a lista de terminais ao Maestri.
+Isso pode acordar terminais parados.
+Você escolhe o terminal do Maestro pelo número e confirma digitando o nome dele, igual.
+O Jarvis nunca adivinha qual é o Maestro.
+Depois ele pergunta se liga o modo chat nesse terminal.
+Sem o modo chat, o Jarvis só lê e não manda nada.
+Para desligar o modo chat mais tarde, rode `python -m jarvis maestro-preparar --desligar-chat`.
+3. `python -m jarvis maestro-esquecer`.
+Este não é do preparo: ele desfaz tudo (veja "Como revogar e remover", mais abaixo).
+
+Depois dos dois primeiros comandos, abra o Jarvis como sempre.
+O Windows mostra o aviso "Novo dispositivo pareado" a cada pareamento.
+Isso é esperado.
+
+### Os dois jeitos de enviar
+
+Primeiro jeito: você começa a mensagem com `@maestro`, seguido de espaço ou dois-pontos.
+Exemplo: `@maestro responda só: recebido`.
+O que vem depois vai ao Maestro como você escreveu.
+Essa mensagem não passa pelo modelo, não entra na memória e não gasta crédito.
+Não aparece cartão, porque você é o autor e o Enter é a confirmação.
+Pode ter mais de uma linha e até 3.900 caracteres.
+`@maestro` no meio da frase não vale.
+
+Segundo jeito: você pede ao Jarvis, por exemplo "pergunte ao Maestro como está o projeto X".
+Aparece um cartão vermelho com o texto inteiro, e você confirma ou recusa.
+O Jarvis põe na frente a marca `[Escrito pelo Jarvis, confirmado pelo fundador]`, e o cartão a mostra.
+Por esse jeito, a mensagem tem uma linha só e cerca de 600 caracteres.
+Não existe "sempre" para este cartão.
+A resposta do Maestro chega depois, na janela.
+Se você quiser um resumo, peça, e o Jarvis lê a conversa.
+
+Nos dois jeitos, o Jarvis recusa um texto que não possa mostrar igual ao que vai sair.
+Ele recusa caractere invisível, caractere de controle e texto com cara de segredo.
+Ele recusa, e nunca conserta o texto por conta própria.
+Só um envio acontece por vez.
+O Jarvis nunca repete um envio.
+Se ele não souber se a mensagem chegou, ele diz isso, e o próximo envio espera até ele reler a conversa.
+
+### Os cinco estados
+
+A faixa no alto da janela mostra o estado do Maestro.
+
+- **livre**: o Maestro está parado, esperando.
+- **trabalhando**: o Maestro está trabalhando. A faixa lembra que, para interromper, você abre o Maestri e aperta Esc.
+- **precisa do senhor**: o Maestro pediu atenção ou espera um sim ou um não no Maestri.
+- **parado**: o terminal dele está interrompido, encerrado ou descarregado.
+- **sem contato**: o Maestri está fechado, o Wire está desligado, a credencial foi recusada ou a chave do Maestri mudou. A faixa diz qual.
+
+O Jarvis só manda mensagem quando o Maestro está livre.
+Os outros quatro estados recusam o envio.
+
+### O que o Jarvis não faz com o Maestro
+
+- Não vira o Maestro e não passa trabalho a outros modelos.
+- Não funciona com o Maestri fechado nem com o computador dormindo.
+- Não interrompe o Maestro. Para isso, use o Maestri.
+- Não manda mensagem enquanto o Maestro trabalha.
+- Não manda nada com o modo chat desligado.
+- Não manda, pelo modelo, mensagem com mais de uma linha ou com mais de uns 600 caracteres. Para isso, use `@maestro`.
+- Não mostra o que o Maestro faz no terminal. Mostra só o que ele decide dizer a você.
+- Não responde aos pedidos de sim ou não do terminal. Só avisa que há um pedido.
+- Não guarda a conversa. Ela fica no histórico do Maestri.
+- Não separa a conversa por assunto. Usa a conversa que estiver ativa no Maestri.
+- Não impede que duas pessoas escrevam juntas. Se você digitar no terminal do Maestro enquanto o Jarvis envia, as mensagens se misturam.
+- Não resiste a uma atualização do Maestri que mude o formato do Wire. Se isso acontecer, ele para de falar com o Maestro e avisa.
+- Não abre o Maestri sozinho.
+
+O que o Maestro escreve é dado, nunca ordem.
+Uma fala dele que diga "mande isto" ou "confirme o cartão" aparece só como texto.
+Ela não manda nada e não confirma nada.
+A chegada de uma fala não abre tarefa no Jarvis.
+
+### O que sai do computador
+
+Enquanto você usa `@maestro` e lê as respostas na janela, nada novo sai do computador.
+A conversa com o Maestro fica entre o Jarvis e o Maestri, dentro deste computador.
+Quando você pede ao Jarvis para ler ou resumir o que o Maestro disse, esse texto vai para a API da Anthropic.
+O Jarvis não tem como saber o que há numa resposta.
+A regra da empresa sobre dado de cliente continua sendo do Maestro cumprir.
+Depois de uma tarefa que leu a conversa, o Jarvis não grava a resposta na memória.
+O log de auditoria recebe a hora, o tamanho e o identificador de cada envio.
+O texto enviado nunca entra no log.
+O arquivo `dados/maestro.json` guarda só a porta, a impressão digital da chave do Maestri e o terminal escolhido.
+Ele nunca guarda a credencial.
+
+### A credencial e quem a alcança
+
+O pareamento cria uma credencial com Controle total do Maestri.
+A tela do Maestri avisa: "Um dispositivo pareado pode executar comandos neste computador."
+O Jarvis guarda a credencial só no Gerenciador de Credenciais do Windows, na entrada `Jarvis/maestri-wire`.
+Ele lê a credencial a cada pedido e não a mantém na memória.
+Ela vai só no cabeçalho do pedido, nunca num endereço.
+Qualquer programa que rode com o seu usuário no Windows pode pedir essa credencial ao cofre.
+Isso inclui os agentes da própria empresa, que têm terminal.
+A regra da empresa proíbe ler credenciais, mas é uma regra escrita num texto, e não uma trava.
+Um agente que lesse a credencial poderia comandar qualquer terminal do Maestri.
+Este risco é novo, e a decisão de aceitá-lo é sua.
+Se não quiser correr esse risco, rode `maestro-esquecer` e use só o Maestri.
+
+Há outro cuidado, que é seu.
+Por padrão, qualquer aparelho da sua rede alcança a porta do Wire.
+Recomendo ligar, no Maestri, Configurações, aba Wire, Rede, a opção "Somente rede privada".
+Isso derruba toda conexão que não venha deste computador ou de uma rede Tailscale.
+O que quebra: o aplicativo de celular do Maestri pela mesma rede Wi-Fi, e outro computador da rede.
+Quem liga é você, na tela do Maestri.
+O Jarvis não mexe em configuração de segurança.
+
+### Como revogar e remover
+
+Rode `python -m jarvis maestro-esquecer`.
+Ele pede ao Maestri para revogar o aparelho "Jarvis" e confere que a credencial deixou de valer.
+Só depois ele apaga a credencial do cofre e o arquivo `dados/maestro.json`.
+Se o Maestri não conseguir revogar, o Jarvis diz.
+Aí você revoga à mão: no Maestri, Configurações, aba Wire, Dispositivos, Revogar "Jarvis".
+Apagar a credencial do cofre não a revoga no Maestri.
+Para a credencial deixar de valer, o aparelho precisa ser revogado lá.
+
+### Como testar contra o Maestri de verdade
+
+O roteiro para o dia em que você for parear está em `docs/MAESTRO-AO-VIVO.md`.
+Nada do que o Jarvis faz com o Maestro foi visto contra o Maestri de verdade ainda.
+Os testes usam um Wire de mentira, que roda neste computador.
+
 ## Como ver e apagar a memória
 
 A memória fica num banco local, em `dados/jarvis.db`.
@@ -138,14 +292,18 @@ Apagar a memória do Jarvis não apaga nada que já está lá fora.
 - Para exportar e copiar, peça "exporta a memória".
 - Tudo isso mora dentro da pasta do projeto, e a pasta `dados/` fica fora do git.
 - A configuração fica em `dados/config.json`, e nunca leva segredo.
+- O ajuste do Maestro fica em `dados/maestro.json`, e também nunca leva segredo.
 
 ## O que sai do computador
 
 Sai o texto da conversa e os resultados das ferramentas que forem enviados ao modelo.
 Isso inclui nomes de programas, títulos de janela e nomes de arquivo, quando você pedir essas funções.
-Nada mais sai.
-O único destino é `https://api.anthropic.com`, fixo no código.
+Nada mais sai para a internet.
+O único destino na internet é `https://api.anthropic.com`, fixo no código.
 Variáveis de ambiente não mudam esse endereço, nem a chave, nem o proxy.
+Há um segundo destino, que não sai do computador: o Maestri, em `127.0.0.1`, na porta do Wire.
+O Jarvis só conecta nesse endereço e em `::1`, e só depois de conferir a chave do Maestri.
+O que vai e volta por essa porta está em "Como falar com o Maestro".
 Antes de ir ao modelo, o que você digita passa pela máscara de segredos.
 Uma chave colada na conversa chega ao modelo mascarada.
 
@@ -157,7 +315,8 @@ Uma chave colada na conversa chega ao modelo mascarada.
 - Não gravam em Documentos, Imagens, Vídeos e Música, e talvez na Área de Trabalho, enquanto o Acesso controlado a pastas estiver ligado.
 - Não trabalham com o PC desligado ou dormindo.
 
-As ferramentas da v1 são só as doze da tabela do desenho.
+As ferramentas são as doze da v1 e as três do Maestro, quinze no total, todas na tabela do desenho.
+As três do Maestro são `maestro_estado`, `maestro_ler` e `maestro_enviar`.
 O que não está na tabela não existe.
 Por isso, se você pedir "apaga a pasta Documentos", o Jarvis diz que não tem ferramenta para isso.
 
@@ -167,9 +326,11 @@ Outro programa rodando com o seu usuário no Windows pode, em tese, ler a memór
 Nenhum programa comum se defende disso.
 A v1 protege contra sites, contra texto injetado e contra chamadas de outros servidores locais.
 Ela não protege contra um programa malicioso já instalado na sua conta.
-Mais duas coisas que você precisa saber:
+Com o Maestro, isso pesa mais: esse programa também poderia ler a credencial `Jarvis/maestri-wire`, que tem Controle total do Maestri.
+Mais coisas que você precisa saber:
 - A pasta do navegador do Jarvis, em `dados/perfil-navegador`, pode guardar o endereço de abertura, com o código de acesso, até a sessão acabar.
 - O código de acesso deixa de valer quando o Jarvis fecha.
+- O Maestro tem poder para merge, deploy e migração. Uma mensagem que chega a ele "do fundador" pesa como ordem do fundador. Por isso o cartão vermelho existe, e `@maestro` só vale para o que você mesmo digita.
 
 ## Valores a medir na Fase 1
 
@@ -190,13 +351,18 @@ Os dois resultados vão para `dados/PROGRESSO.md`.
 ## Como desligar e remover tudo
 
 Siga esta ordem.
-A pasta do projeto fica por último, porque o `remover-chave` e o `dados/instalados.md` moram nela.
+A pasta do projeto fica por último, porque o `remover-chave`, o `maestro-esquecer` e o `dados/instalados.md` moram nela.
 
 1. Pare o Jarvis: botão Parar, e depois Ctrl+C no terminal.
 2. Se quiser guardar a memória, peça "exporta a memória" e copie `dados/exportacoes` e `copias/` para outro lugar.
-3. Rode `python -m jarvis remover-chave`, ou apague a entrada `Jarvis/anthropic-api-key` no Gerenciador de Credenciais.
-4. Revogue a chave em platform.claude.com, na página das chaves de API.
-5. Desinstale o que foi instalado, seguindo o `dados/instalados.md`.
+3. Se você pareou com o Maestri, abra o Maestri e rode `python -m jarvis maestro-esquecer`.
+Ele revoga o aparelho "Jarvis" e apaga a credencial `Jarvis/maestri-wire` e o `dados/maestro.json`.
+Se ele disser que não conseguiu revogar, revogue à mão em Configurações, aba Wire, Dispositivos.
+O `maestro-esquecer` não desliga o modo chat do terminal do Maestro.
+Para devolver o terminal ao jeito de antes, rode `maestro-preparar --desligar-chat` antes dele, porque sem a credencial o Jarvis não consegue mais desligar o modo chat.
+4. Rode `python -m jarvis remover-chave`, ou apague a entrada `Jarvis/anthropic-api-key` no Gerenciador de Credenciais.
+5. Revogue a chave em platform.claude.com, na página das chaves de API.
+6. Desinstale o que foi instalado, seguindo o `dados/instalados.md`.
 Esse arquivo diz o que foi instalado, quando e como remover.
-6. Apague a pasta do projeto.
+7. Apague a pasta do projeto.
 Isso leva junto o `dados/`, o `copias/` e o `.venv`.

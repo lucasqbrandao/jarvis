@@ -725,6 +725,26 @@ class TestEntrega(unittest.TestCase):
         for valor in ("8192", "dados/instalados.md", "pasta do navegador", "código de acesso"):
             self.assertIn(valor, texto)
 
+    def test_entrega_ensina_a_falar_com_o_maestro(self):
+        texto = (RAIZ / "docs" / "ENTREGA.md").read_text(encoding="utf-8")
+        for trecho in ("Como falar com o Maestro", "maestro-parear", "maestro-preparar", "maestro-esquecer",
+                       "Jarvis/maestri-wire", "@maestro", "127.0.0.1", "Controle total"):
+            with self.subTest(trecho):
+                self.assertIn(trecho, texto)
+
+    def test_entrega_nao_diz_mais_o_que_deixou_de_ser_verdade(self):
+        texto = (RAIZ / "docs" / "ENTREGA.md").read_text(encoding="utf-8")
+        self.assertNotIn("O único destino é", texto)
+        self.assertNotIn("só as doze da tabela", texto)
+
+    def test_roteiro_ao_vivo_existe(self):
+        caminho = RAIZ / "docs" / "MAESTRO-AO-VIVO.md"
+        self.assertTrue(caminho.is_file())
+        texto = caminho.read_text(encoding="utf-8")
+        for trecho in ("Teste Jarvis", "A1", "A5", "M1", "M5", "Nada disto foi rodado"):
+            with self.subTest(trecho):
+                self.assertIn(trecho, texto)
+
     def test_entrega_escrita_com_acentos(self):
         texto = (RAIZ / "docs" / "ENTREGA.md").read_text(encoding="utf-8")
         for palavra in ("memória", "configuração", "código", "não"):

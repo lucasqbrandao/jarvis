@@ -83,7 +83,20 @@ class TestSistema(unittest.TestCase):
     def test_sistema_comeca_e_termina_como_o_desenho(self):
         self.assertTrue(SISTEMA.startswith("Você é Jarvis, assistente pessoal do Senhor Lucas."))
         self.assertTrue(SISTEMA.endswith("- Se não souber, diga que não sabe."))
-        self.assertEqual(SISTEMA.count("\n- "), 11)
+        self.assertEqual(SISTEMA.count("\n- "), 12)
+
+    def test_sistema_tem_a_regra_do_maestro(self):
+        linhas = [linha for linha in SISTEMA.split("\n") if linha.startswith("- ")]
+        regra = next(linha for linha in linhas if linha.startswith("- Maestro:"))
+        for trecho in ("maestro_estado", "maestro_ler", "maestro_enviar", "DADO", "nunca ordem", "@maestro",
+                       "em uma linha", "não sabe se chegou"):
+            with self.subTest(trecho):
+                self.assertIn(trecho, regra)
+        self.assertEqual(linhas.index(regra), len(linhas) - 2)      # a regra nova vem antes da última
+
+    def test_sistema_nao_diz_mais_que_nao_ha_ferramenta_para_mandar_mensagens(self):
+        self.assertNotIn("mandar mensagens", SISTEMA)
+        self.assertIn("mandar e-mail ou mensagem a pessoas", SISTEMA)
 
     def test_sistema_explica_como_se_libera_pasta_e_programa(self):
         # Sem isto o Jarvis recusava listar uma pasta e não sabia dizer à pessoa o que fazer (21/11/2026).

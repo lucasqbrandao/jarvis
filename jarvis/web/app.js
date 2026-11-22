@@ -52,6 +52,42 @@ function situacaoDaFerramenta(ok, resumo) {
   return 'erro';
 }
 
+// (estado, detalhe) do Maestro -> texto da faixa do cabeçalho. Estado que a página
+// não conhece cai em "sem contato": é o que não promete nada.
+function textoDaFaixaDoMaestro(estado, detalhe) {
+  var textos = {
+    livre: 'Maestro: livre',
+    trabalhando: 'Maestro: trabalhando. Para interromper, abra o Maestri e aperte Esc.',
+    precisa: 'Maestro: precisa do senhor. Abra o Maestri.',
+    parado: 'Maestro: parado.'
+  };
+  if (typeof estado === 'string' && Object.prototype.hasOwnProperty.call(textos, estado)) {
+    return textos[estado];
+  }
+  var resto = typeof detalhe === 'string' ? detalhe.trim() : '';
+  return resto ? 'Maestro: sem contato. ' + resto : 'Maestro: sem contato.';
+}
+
+// (situação, motivo) de um envio ao Maestro -> a linha de situação da bolha.
+// Situação desconhecida cai em "não sei se chegou": não afirma que nada saiu.
+function linhaDoEnvio(situacao, motivo) {
+  var resto = typeof motivo === 'string' ? motivo.trim() : '';
+  var com = function (prefixo) { return resto ? prefixo + ': ' + resto : prefixo; };
+  if (situacao === 'enviando') {
+    return 'enviando…';
+  }
+  if (situacao === 'entregue') {
+    return 'entregue';
+  }
+  if (situacao === 'simulado') {
+    return 'simulação: nada foi enviado';
+  }
+  if (situacao === 'recusado') {
+    return com('não enviado');
+  }
+  return com('não sei se chegou');
+}
+
 (function () {
   'use strict';
 
@@ -132,6 +168,7 @@ function situacaoDaFerramenta(ok, resumo) {
   var elFaixaConexao = porId('faixa-conexao');
   var elFaixaSimulacao = porId('faixa-simulacao');
   var elFaixaCerebro = porId('faixa-cerebro');
+  var elFaixaMaestro = porId('faixa-maestro');
   var elFaixaDesligamento = porId('faixa-desligamento');
   var elDesligamentoContagem = porId('desligamento-contagem');
   var elCustoDia = porId('custo-dia');
@@ -218,6 +255,11 @@ function situacaoDaFerramenta(ok, resumo) {
   var ultimaFala = null;        // elemento da última fala do Jarvis (para o custo)
   var enviando = false;
   var avisosVistos = {};
+
+  var maestroLigado = false;                      // o Maestro está preparado (a faixa aparece)
+  var placeholderBase = elEntrada.placeholder;    // a ajuda da caixa antes de falar do @maestro
+  var falasDesenhadas = Object.create(null);      // id da fala -> true (ids vêm de fora: sem protótipo)
+  var bolhasParaOMaestro = Object.create(null);   // marca do envio -> {raiz, linha}
 
   // ---------------------------------------------------------------------
   // Conversa
@@ -327,6 +369,134 @@ function situacaoDaFerramenta(ok, resumo) {
 
   function mostrarCustoSessao(valor) {
     elCustoSessao.textContent = 'Sessão: ' + usd(valor, 2);
+  }
+
+  // ---------------------------------------------------------------------
+  // Maestro: faixa de estado e bolhas
+  //
+  // Tudo o que vem do Maestro (ou vai a ele) entra como texto, nunca como
+  // marcação, e nenhuma bolha daqui mexe em falaAtual nem em ultimaFala: o que
+  // o Jarvis está escrevendo continua indo para a bolha dele.
+  // ---------------------------------------------------------------------
+
+  var SUFIXOS_DA_FAIXA = {
+    livre: 'livre', trabalhando: 'trabalhando', precisa: 'precisa',
+    parado: 'parado', sem_contato: 'sem-contato'
+  };
+
+  function ligarMaestro() {
+    if (maestroLigado) {
+      return;
+    }
+    maestroLigado = true;
+    elFaixaMaestro.hidden = false;
+    elEntrada.placeholder = (placeholderBase + ' Para falar direto com o Maestro, comece com @maestro.').trim();
+  }
+
+  function mostrarFaixaDoMaestro(situacao, detalhe) {
+    Object.keys(SUFIXOS_DA_FAIXA).forEach(function (nome) {
+      elFaixaMaestro.classList.remove('faixa-maestro-' + SUFIXOS_DA_FAIXA[nome]);
+    });
+    var conhecido = Object.prototype.hasOwnProperty.call(SUFIXOS_DA_FAIXA, situacao);
+    elFaixaMaestro.classList.add('faixa-maestro-' + SUFIXOS_DA_FAIXA[conhecido ? situacao : 'sem_contato']);
+    elFaixaMaestro.textContent = textoDaFaixaDoMaestro(situacao, detalhe);
+  }
+
+  // Fala do Maestro. `anterior` marca a que já existia quando a página abriu.
+  function falaDoMaestro(fala, anterior) {
+    var andamento = fala.tipo === 'andamento';
+    var raiz = criar('div', 'fala fala-maestro' + (andamento ? ' fala-andamento' : '') +
+      (anterior ? ' fala-anterior' : ''));
+    raiz.appendChild(criar('span', 'autor', 'Maestro'));
+    if (anterior) {
+      raiz.appendChild(criar('span', 'marca-antes', 'antes'));
+    }
+    raiz.appendChild(criar('p', 'fala-texto', fala.texto));
+    acrescentar(raiz);
+    return raiz;
+  }
+
+  // Põe (ou troca) a linha de situação de uma bolha "para o Maestro".
+  function situacaoNaBolha(bolha, envio) {
+    if (!envio.situacao) {
+      return;
+    }
+    if (!bolha.linha) {
+      bolha.linha = criar('p', 'fala-situacao', '');
+      bolha.raiz.appendChild(bolha.linha);
+    }
+    var conhecida = ['enviando', 'entregue', 'duvida', 'recusado', 'simulado'].indexOf(envio.situacao) !== -1;
+    bolha.linha.className = 'fala-situacao fala-situacao-' + (conhecida ? envio.situacao : 'duvida');
+    bolha.linha.textContent = linhaDoEnvio(envio.situacao, envio.motivo);
+  }
+
+  // Mensagem que a pessoa (ou o Jarvis, por ela) manda ao Maestro. Com `marca`,
+  // a bolha fica registrada para o próximo aviso do mesmo envio trocar a situação.
+  function falaParaOMaestro(envio) {
+    var raiz = criar('div', 'fala fala-usuario fala-para-maestro' + (envio.anterior ? ' fala-anterior' : ''));
+    raiz.appendChild(criar('span', 'autor', 'Você, para o Maestro'));
+    if (envio.anterior) {
+      raiz.appendChild(criar('span', 'marca-antes', 'antes'));
+    }
+    raiz.appendChild(criar('p', 'fala-texto', envio.texto));
+    var bolha = { raiz: raiz, linha: null };
+    situacaoNaBolha(bolha, envio);
+    if (typeof envio.marca === 'string' && envio.marca) {
+      bolhasParaOMaestro[envio.marca] = bolha;
+    }
+    acrescentar(raiz);
+    return bolha;
+  }
+
+  // maestro_envio: a mesma marca atualiza a bolha que já existe.
+  function mostrarEnvioAoMaestro(dados) {
+    var existente = typeof dados.marca === 'string' && dados.marca ? bolhasParaOMaestro[dados.marca] : undefined;
+    if (existente) {
+      mudar(function () { situacaoNaBolha(existente, dados); });
+      return;
+    }
+    falaParaOMaestro(dados);
+  }
+
+  // Fala vinda da conversa do Maestro (visão da abertura ou evento maestro_fala).
+  function desenharFalaDoMaestro(fala, anterior) {
+    if (!fala || typeof fala !== 'object') {
+      return;
+    }
+    var id = fala.id === undefined || fala.id === null ? '' : String(fala.id);
+    if (id && falasDesenhadas[id]) {
+      return;
+    }
+    if (id) {
+      falasDesenhadas[id] = true;
+    }
+    if (fala.tipo === 'divisor') {
+      return;
+    }
+    if (fala.autor === 'voce') {
+      // A cópia da mensagem que a página já mostrou não se desenha de novo.
+      if (typeof fala.marca === 'string' && fala.marca && bolhasParaOMaestro[fala.marca]) {
+        return;
+      }
+      falaParaOMaestro({ marca: fala.marca, texto: fala.texto, anterior: anterior });
+      return;
+    }
+    falaDoMaestro(fala, anterior);
+  }
+
+  // Na abertura: a faixa e as últimas falas, marcadas como anteriores.
+  function carregarMaestro() {
+    return api.pedir('/api/maestro').then(function (r) {
+      if (!r.ok || !r.dados || r.dados.configurado !== true) {
+        return;
+      }
+      ligarMaestro();
+      mostrarFaixaDoMaestro(r.dados.estado, r.dados.detalhe);
+      var falas = Array.isArray(r.dados.falas) ? r.dados.falas : [];
+      falas.forEach(function (fala) { desenharFalaDoMaestro(fala, true); });
+    }).catch(function () {
+      // sem a visão, a faixa continua escondida; os eventos podem acender depois
+    });
   }
 
   // ---------------------------------------------------------------------
@@ -677,6 +847,16 @@ function situacaoDaFerramenta(ok, resumo) {
     },
     estado: function (dados) {
       aplicarEstado(dados);
+    },
+    maestro_estado: function (dados) {
+      ligarMaestro();
+      mostrarFaixaDoMaestro(dados.estado, dados.detalhe);
+    },
+    maestro_fala: function (dados) {
+      desenharFalaDoMaestro(dados, false);
+    },
+    maestro_envio: function (dados) {
+      mostrarEnvioAoMaestro(dados);
     }
   };
 
@@ -1015,6 +1195,7 @@ function situacaoDaFerramenta(ok, resumo) {
     ligarControles();
     var pronto = await sincronizarInicio();
     if (pronto) {
+      await carregarMaestro();
       laco();
     }
   }

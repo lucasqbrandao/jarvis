@@ -29,6 +29,9 @@
   --teste-fundo: #dde9f2;
   --teste-texto: #123852;
   --teste-linha: #3b7ba6;
+  --maestro-fundo: #dcefe9;
+  --maestro-texto: #0d3a30;
+  --maestro-linha: #2a8a73;
 
   --medida: 70ch;
   --raio: 0.5rem;
@@ -67,6 +70,9 @@
     --teste-fundo: #1b2e3c;
     --teste-texto: #c3e0f4;
     --teste-linha: #5aa0cb;
+    --maestro-fundo: #14302a;
+    --maestro-texto: #bfeee0;
+    --maestro-linha: #4fbfa3;
 
     --sombra: 0 0.25rem 1rem rgb(0 0 0 / 0.5);
   }
@@ -211,6 +217,27 @@ body {
 .faixa-perigo {
   background: var(--perigo);
   color: var(--perigo-texto);
+}
+
+.faixa-maestro {
+  background: var(--maestro-fundo);
+  color: var(--maestro-texto);
+  border-top: 2px solid var(--maestro-linha);
+  border-bottom: 2px solid var(--maestro-linha);
+}
+
+.faixa-maestro-precisa {
+  background: var(--amarelo-fundo);
+  color: var(--amarelo-texto);
+  border-top-color: var(--amarelo-linha);
+  border-bottom-color: var(--amarelo-linha);
+}
+
+.faixa-maestro-sem-contato {
+  background: var(--vermelho-fundo);
+  color: var(--vermelho-texto);
+  border-top-color: var(--vermelho-linha);
+  border-bottom-color: var(--vermelho-linha);
 }
 
 .avisos {
@@ -503,6 +530,61 @@ button {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Maestro: a fala dele, a mensagem para ele e a linha de situação do envio. */
+
+.fala-maestro {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--passo-1) var(--passo-2);
+  padding: var(--passo-2) var(--passo-3);
+  border-left: 4px solid var(--maestro-linha);
+  border-radius: var(--raio);
+  background: var(--maestro-fundo);
+  color: var(--maestro-texto);
+}
+
+.fala-maestro .autor {
+  color: var(--maestro-texto);
+}
+
+.fala-maestro .fala-texto {
+  flex-basis: 100%;
+}
+
+.fala-andamento .fala-texto {
+  font-size: 0.9375rem;
+  font-style: italic;
+}
+
+.fala-anterior {
+  border-left-style: dashed;
+}
+
+.marca-antes {
+  padding: 0 var(--passo-1);
+  border: 1px solid currentcolor;
+  border-radius: var(--raio);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.fala-para-maestro {
+  border: 1px solid var(--maestro-linha);
+}
+
+.fala-situacao {
+  margin: 0;
+  color: var(--texto-2);
+  font-size: 0.8125rem;
+}
+
+.fala-situacao-duvida,
+.fala-situacao-recusado {
+  color: var(--texto);
+  font-weight: 700;
 }
 
 .custo {

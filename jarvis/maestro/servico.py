@@ -353,13 +353,15 @@ class Maestro:
             self._marcar_duvida(envio, enviado, ids_antes)
             return self._fim(envio, "duvida", _NAO_SEI)
 
-        # 12. Procura a mensagem na conversa, sem mandar de novo.
+        # 12. Procura a mensagem na conversa, sem mandar de novo. Depois do aviso de encerramento,
+        # no máximo mais uma leitura: a linha do envio tem de morrer logo depois de `Sessao.encerrar()`.
         try:
             with self._trava:
                 self._aguardando_final = ids_antes
             fim = self._relogio() + _ESPERA_DA_ENTREGA_S
             for _ in range(_VEZES_DA_ENTREGA):
-                self._dormir(_PAUSA_DA_ENTREGA_S)
+                if not self._encerrado:
+                    self._dormir(_PAUSA_DA_ENTREGA_S)
                 try:
                     retrato = self._ponte.conversa(terminal)
                 except ErroWire:
@@ -368,7 +370,7 @@ class Maestro:
                     self._absorver(retrato)
                     if self._achou(retrato, marca, enviado, ids_antes):
                         return self._fim(envio, "entregue", "")
-                if self._relogio() >= fim:
+                if self._encerrado or self._relogio() >= fim:
                     break
         except Exception:
             pass  # o POST saiu: um defeito daqui em diante só pode virar dúvida
@@ -421,10 +423,16 @@ class Maestro:
             self._linha = threading.Thread(target=self._laco, name="jarvis-maestro", daemon=True)
             self._linha.start()
 
-    def encerrar(self) -> None:
+    def avisar_encerramento(self) -> None:
+        """Avisa que o Jarvis está acabando, sem esperar ninguém: o acompanhador para e um envio que já
+        fez o POST dá no máximo mais uma olhada na conversa e termina (em `entregue` ou `duvida`)."""
         with self._trava:
             self._encerrado = True
-            linha = self._linha
         self._acordar.set()
+
+    def encerrar(self) -> None:
+        self.avisar_encerramento()
+        with self._trava:
+            linha = self._linha
         if linha is not None and linha is not threading.current_thread():
             linha.join(timeout=_PRAZO_DO_JOIN_S)

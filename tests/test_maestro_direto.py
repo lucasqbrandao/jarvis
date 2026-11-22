@@ -242,6 +242,26 @@ class TestDireto(_BaseDireto):
         self.assertEqual([f["situacao"] for f in finais], ["entregue"])
         self.assertEqual(len(self.posts()), 1)
 
+    def test_encerrar_com_wire_lento_depois_do_post(self):
+        # Restrição Global: a linha do envio morre em até 3 s depois de encerrar(). O POST já saiu e as
+        # leituras da procura da entrega demoram mais que a ponte espera: o envio para de procurar e
+        # termina em dúvida, sem esperar as dez voltas.
+        ponte = Ponte(credencial=lambda: self.wire.token, conectar=self.wire.conectar,
+                      registrar_segredo=lambda valor: None, tempo_s=1.0, tempo_envio_s=2.0)
+        maestro = Maestro(ajuste=Ajuste(porta=self.wire.porta, terminal_id=TERMINAL, terminal_nome="Maestro"),
+                          ponte=ponte, auditoria=Auditoria(Caminhos.de(self.raiz).auditoria),
+                          mascarar=mascara.mascarar, dormir=lambda s: time.sleep(0.01))
+        self.wire.atrasos = {"/prompt": 0.5}
+        s = self.criar([], maestro=maestro)
+        s.enviar("@maestro oi")
+        self.assertTrue(_esperar(lambda: len(self.posts()) == 1))   # o POST saiu e o Wire ainda não respondeu
+        self.wire.atrasos = {"/prompt": 0.5, "/chat": 3.5}          # daqui em diante toda leitura estoura
+        s.encerrar()
+        self.assertFalse(_linha_do_envio_viva())
+        finais = self._finais(s.eventos(0, 0)["eventos"])
+        self.assertEqual([f["situacao"] for f in finais], ["duvida"])
+        self.assertEqual(len(self.posts()), 1)
+
 
 class TestRotaMaestro(BaseServidor):
     def test_rota_maestro(self):

@@ -480,6 +480,7 @@ class Sessao:
                 thread.join(_ESPERA_THREAD_S)
             with self._trava_direto:
                 direto = self._thread_direto
+            self._maestro.avisar_encerramento()     # um envio que já saiu para de procurar a entrega
             if direto is not None:
                 direto.join(_ESPERA_ENVIO_DIRETO_S)  # o parar() acima já segura um envio que não saiu
             try:

@@ -227,7 +227,8 @@ Ele nunca guarda a credencial.
 O pareamento cria uma credencial com Controle total do Maestri.
 A tela do Maestri avisa: "Um dispositivo pareado pode executar comandos neste computador."
 O Jarvis guarda a credencial só no Gerenciador de Credenciais do Windows, na entrada `Jarvis/maestri-wire`.
-Ele lê a credencial a cada pedido e não a mantém na memória.
+Ele lê a credencial do cofre a cada pedido e não a guarda em arquivo.
+Enquanto o Jarvis está aberto, o valor fica na memória dele, na máscara de segredos, para nunca sair escrito num erro, no log ou na tela; some quando o Jarvis fecha.
 Ela vai só no cabeçalho do pedido, nunca num endereço.
 Qualquer programa que rode com o seu usuário no Windows pode pedir essa credencial ao cofre.
 Isso inclui os agentes da própria empresa, que têm terminal.

@@ -167,6 +167,7 @@ class TestParear(_Base):
         self.assertEqual(self.metodos(), [("POST", "/pair")])
         self.assertNotIn(NOME_NO_COFRE, self.cofre.itens)
         self.assertFalse(self.caminhos.maestro.exists())
+        self.assertNotIn("Guardei", saida)                   # nada foi guardado: a tela não pode dizer que foi
 
     def test_parear_muitas_tentativas(self):
         self.wire.recusas["/pair"] = (429, "tooManyRequests", "Slow down")

@@ -401,7 +401,7 @@ def _maestro_parear(amb: _Ambiente) -> int:
         _dizer(erro.mensagem)
         return 1
     _dizer(f"Impressão digital da chave do Maestri: {impressao}")
-    _dizer("Guardei esta chave. Se ela mudar um dia, eu paro e aviso.")
+    _dizer("Se o pareamento der certo, eu guardo esta chave. Se ela mudar um dia, eu paro e aviso.")
 
     try:
         digitado = amb.getpass_fn(_PERGUNTA_DO_CODIGO)

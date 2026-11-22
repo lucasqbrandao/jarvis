@@ -13,6 +13,7 @@ Duas regras valem o tempo todo:
 
 Os comandos saem da pasta do projeto.
 Neste roteiro, `PY` quer dizer o Python do projeto: `.venv\Scripts\python.exe`.
+Nunca use o `python` do PATH: ele é um 3.8 antigo, e o Jarvis não roda nele.
 
 ## Parte 1. O teste descartável
 
@@ -107,14 +108,20 @@ Elas estão na seção 8 do desenho (`docs/superpowers/specs/2026-11-21-jarvis-m
 | 5. O que o Claude Code faz com uma mensagem que chega enquanto ele trabalha? | Com o agente de teste ocupado numa tarefa longa, rode `enviar-teste` e olhe se a frase entra numa fila ou atropela o trabalho. | Fica a recusa, que é o padrão. Liberar o envio durante o trabalho é decisão do Senhor Lucas, e mudaria o passo 8 de `_enviar_com_a_vez` em `servico.py`. |
 | 6. O pedido de revogar o próprio aparelho funciona? | Passo 8: a frase "Conferido: o token antigo já não vale", e o aparelho sumir da lista. | A revogação fica só à mão. Ajuste `_revogar` em `jarvis/__main__.py` e `Ponte.revogar` em `jarvis/maestro/wire.py`, e a seção "Como revogar e remover" do `docs/ENTREGA.md`. |
 | 7. Pedir o painel acorda terminais parados? | Passo 3: compare o número de terminais rodando antes e depois da lista. | Se não acorda, o aviso de `_PERGUNTA_DA_LISTA` em `jarvis/__main__.py` pode sair. Se acorda, ele já está lá. |
-| 8. Depois de fechar e reabrir o Maestri, o terminal do Maestro volta com o mesmo identificador e a mesma chave? | Só com o Senhor Lucas presente e querendo: fechar e reabrir derruba os agentes abertos. Rode o passo 3 antes e depois e compare o id; rode o passo 1 e veja se a chave bate com a guardada. | Se o id mudar, o preparo precisa ser refeito a cada reinício do Maestri. O Jarvis mostra "sem contato" até lá (veja `_consultar` em `servico.py`). Diga isso no `docs/ENTREGA.md`. Se a chave mudar, o Jarvis para de propósito (veja `jarvis/maestro/tls.py`). |
+| 8. Depois de fechar e reabrir o Maestri, o terminal do Maestro volta com o mesmo identificador e a mesma chave? | Só com o Senhor Lucas presente e querendo: fechar e reabrir derruba os agentes abertos. Rode o passo 3 antes e depois e compare o id; rode o passo 1 e veja se a chave bate com a guardada. | Se o id mudar, o preparo precisa ser refeito a cada reinício do Maestri. Até lá a faixa do Jarvis diz "O Maestri não acha mais o terminal do Maestro. Rode maestro-preparar e abra o Jarvis de novo." (`nao_achado` em `_FRASE_DO_ERRO`, `servico.py`). Diga isso no `docs/ENTREGA.md`. Se a chave mudar, o Jarvis para de propósito (veja `jarvis/maestro/tls.py`). |
 | 9. O plano gratuito do Maestri deixa usar o chat e o envio? | Passos 5 e 6: o Maestri recusou algo? Leia o corpo da recusa. | Volta para o Senhor Lucas, porque seria gasto. |
+
+Uma pergunta a mais, fora do desenho: **mensagens de diretores ou da PMO entram no chat do Maestro como `role: user`?** Olhe no passo 4 ou 6 se aparece alguma fala `user` que não foi o programa de teste que mandou. Se aparecer, a página do Jarvis a mostraria como "Você, para o Maestro", e uma fala alheia com o mesmo texto confirmaria "entregue" (`_achou` em `servico.py`, `falaParaOMaestro` em `jarvis/web/app.js`). Anote e pare antes da Parte 3.
 
 ## Parte 3. Os portões M1 a M5
 
 Só comece aqui se a Parte 1 e a Parte 2 deram certo.
 Agora é o terminal do Maestro de verdade, com o Senhor Lucas presente.
-Antes de ligar o modo chat nele, ensaie a volta: `python -m jarvis maestro-preparar --desligar-chat`.
+A volta do modo chat já foi ensaiada no passo 7 da Parte 1, no terminal de teste.
+No Maestro, ensaie de novo antes de ligar, nesta ordem:
+1. `PY -m jarvis maestro-preparar`: escolha o terminal do Maestro e, na pergunta do modo chat, responda **N**.
+2. `PY -m jarvis maestro-preparar --desligar-chat`: confirme. O modo já está desligado, então nada muda no Maestro; o ensaio prova que o comando de volta funciona no terminal escolhido.
+3. Só então, se o Senhor Lucas quiser, `PY -m jarvis maestro-preparar` de novo, e responda **s** na pergunta do modo chat.
 
 Dois itens da seção 13 do desenho, que só ele decide, vêm antes de começar:
 - Ligar o modo chat no terminal do Maestro. Muda como ele recebe as mensagens, e dá para desligar.
@@ -122,11 +129,11 @@ Dois itens da seção 13 do desenho, que só ele decide, vêm antes de começar:
 
 | Portão | Comandos | O que ele precisa ver |
 |---|---|---|
-| **M1. Ponte e estado** | `python -m jarvis maestro-parear`, depois `python -m jarvis maestro-preparar`, depois `python -m jarvis conferir` e `python -m jarvis`. | Com o Maestri escondido na bandeja, a faixa mostra o estado certo: "livre" com o Maestro parado, "trabalhando" quando ele trabalha. Com o Maestri fechado, "sem contato", com a frase do motivo. O `conferir` mostra a credencial como "sim" e o terminal escolhido. |
-| **M2. Ler** | `python -m jarvis`. Escreva à mão, no chat do Maestro no Maestri, uma conversa curta. Depois peça ao Jarvis: "o que o Maestro disse?". | A conversa feita à mão aparece na janela do Jarvis, na ordem certa, com o nome "Maestro". As falas antigas aparecem marcadas como anteriores. O pedido ao Jarvis lê a conversa e mostra o que ela diz como dado. |
-| **M3. Envio direto** | Na janela do Jarvis: `@maestro responda só: recebido`. Depois feche o Maestri e escreva `@maestro oi`. | Primeiro aparece "entregue" e, em seguida, a fala "recebido", com o Maestri escondido. Com o Maestri fechado, aparece uma recusa clara e nada é enviado. Reabra o Maestri e confira que "oi" não chegou. |
+| **M1. Ponte e estado** | `PY -m jarvis maestro-parear`, depois `PY -m jarvis maestro-preparar`, depois `PY -m jarvis conferir` e `PY -m jarvis`. Para o "Maestri fechado", saia do Maestri pelo ícone da bandeja (Sair). Fechar a janela não basta: ela só se esconde, e o Wire continua atendendo. **Sair derruba todos os agentes abertos**, o Maestro e os diretores: faça só com o Maestro livre e o Senhor Lucas querendo. | Com o Maestri escondido na bandeja, a faixa mostra o estado certo: "livre" com o Maestro parado, "trabalhando" quando ele trabalha. Com o Maestri fechado pela bandeja, "sem contato", com a frase do motivo. Ao reabrir o Maestri, a faixa volta sozinha; se ela pedir `maestro-preparar`, o terminal voltou com outro identificador (pergunta 8). O `conferir` mostra a credencial como "sim" e o terminal escolhido. |
+| **M2. Ler** | `PY -m jarvis`. Escreva à mão, no chat do Maestro no Maestri, uma conversa curta. Depois peça ao Jarvis: "o que o Maestro disse?". | A conversa feita à mão aparece na janela do Jarvis, na ordem certa, com o nome "Maestro". As falas antigas aparecem marcadas como anteriores. O pedido ao Jarvis lê a conversa e mostra o que ela diz como dado. |
+| **M3. Envio direto** | Na janela do Jarvis: `@maestro responda só: recebido`. Depois saia do Maestri pelo ícone da bandeja (fechar a janela não basta, e sair derruba todos os agentes abertos: só com o Maestro livre e o Senhor Lucas querendo) e escreva `@maestro oi`. | Primeiro aparece "entregue" e, em seguida, a fala "recebido", com o Maestri escondido. Com o Maestri fechado, aparece uma recusa clara e nada é enviado. Reabra o Maestri e confira que "oi" não chegou. |
 | **M4. Envio pelo modelo** | Na janela: "Jarvis, pergunte ao Maestro: responda só: recebido". Primeiro recuse o cartão. Peça de novo e confirme. | Ao recusar, nada chega ao Maestro. Ao confirmar, chega o texto exato do cartão, com a marca `[Escrito pelo Jarvis, confirmado pelo fundador]` na frente. |
-| **M5. Entrega** | `python -m jarvis maestro-esquecer`, depois `python -m jarvis conferir`. Num dia real de uso, olhe o gasto na janela. | O aparelho "Jarvis" some da lista em Configurações, aba Wire, Dispositivos. O `conferir` mostra a credencial como "não". O custo medido num dia real vai para `dados/PROGRESSO.md`. |
+| **M5. Entrega** | Primeiro, se o Senhor Lucas quiser o Maestro de volta como era, `PY -m jarvis maestro-preparar --desligar-chat` (depois do `maestro-esquecer` o Jarvis já não consegue desligar o modo chat). Depois `PY -m jarvis maestro-esquecer`. Num dia real de uso, olhe o gasto na janela. | A saída do `maestro-esquecer` diz que o Maestri revogou o aparelho "Jarvis", e ele some da lista em Configurações, aba Wire, Dispositivos. É isso que prova a revogação: o `conferir` mostra a credencial como "não" sem ler o cofre quando `dados/maestro.json` já não existe. O custo medido num dia real vai para `dados/PROGRESSO.md`. |
 
 Se um portão falhar, pare ali.
 Anote o que apareceu, sem copiar texto de tela de terminal nem nada que pareça chave.

@@ -522,6 +522,30 @@ class TestPaginaDoMaestro(unittest.TestCase):
         ])
 
     @unittest.skipUnless(shutil.which("node"), "node não está no PATH")
+    def test_faixa_mostra_o_detalhe_que_nao_e_o_padrao(self):
+        # Desenho §7: com o modo chat desligado, o Jarvis "passa a só ler e avisa" — a faixa avisa.
+        from jarvis.maestro import servico
+        padroes = [[estado, frase] for estado, frase in servico._DETALHE_DO_ESTADO.items()]
+        casos = padroes + [
+            ["livre", servico._CHAT_DESLIGADO],
+            ["precisa", "Não reconheço o estado que o Maestri mostra; por segurança não envio."],
+            ["trabalhando", servico._CHAT_DESLIGADO],
+        ]
+        dados = TestPagina._rodar_no_node(self, ["textoDaFaixaDoMaestro"], "const casos = %s;\n"
+                                          "console.log(JSON.stringify(casos.map(c => textoDaFaixaDoMaestro(c[0], c[1]))));"
+                                          % json.dumps(casos))
+        self.assertEqual(dados, [
+            "Maestro: livre",
+            "Maestro: trabalhando. Para interromper, abra o Maestri e aperte Esc.",
+            "Maestro: precisa do senhor. Abra o Maestri.",
+            "Maestro: parado.",
+            "Maestro: livre. " + servico._CHAT_DESLIGADO,
+            "Maestro: precisa do senhor. Abra o Maestri. "
+            "Não reconheço o estado que o Maestri mostra; por segurança não envio.",
+            "Maestro: trabalhando. Para interromper, abra o Maestri e aperte Esc. " + servico._CHAT_DESLIGADO,
+        ])
+
+    @unittest.skipUnless(shutil.which("node"), "node não está no PATH")
     def test_linha_do_envio(self):
         casos = [
             ["enviando", ""], ["entregue", ""], ["duvida", "A resposta demorou."],

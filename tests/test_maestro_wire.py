@@ -321,6 +321,12 @@ class TestPedidos(_Base):
         self.assertEqual([(p["metodo"], p["caminho"], p["corpo"]) for p in self.wire.pedidos],
                          [("DELETE", "/api/devices/dev-jarvis-01", None)])
 
+    def test_terminal_que_sumiu_vira_nao_achado(self):
+        del self.wire.conversas[TERMINAL]
+        self._erro(lambda: self.ponte.conversa(TERMINAL), "nao_achado")
+        self._erro(lambda: self.ponte.enviar(TERMINAL, "olá", "m-1"), "nao_achado")
+        self.assertEqual([p["metodo"] for p in self.wire.pedidos], ["GET", "POST"])
+
     def test_conferir_credencial_usa_pedido_que_exige_credencial(self):
         self.assertIsNone(self.ponte.conferir_credencial())
         self.assertEqual([(p["metodo"], p["caminho"]) for p in self.wire.pedidos], [("GET", "/api/workspaces")])

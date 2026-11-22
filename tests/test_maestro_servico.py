@@ -510,6 +510,32 @@ class TestLeitura(_Base):
         self.wire.conversas[TERMINAL]["status"] = "idle"
         self.assertEqual(self.maestro.atualizar()["estado"], "livre")
 
+    def test_estado_desconhecido_diz_que_nao_reconhece(self):
+        frase = "Não reconheço o estado que o Maestri mostra; por segurança não envio."
+        self.wire.conversas[TERMINAL]["status"] = "algoNovo"
+        self.assertEqual(self.maestro.atualizar(), {"estado": "precisa", "detalhe": frase})
+        self.assertEqual(self.enviar("oi"), {"resultado": "recusado", "motivo": frase})
+        self.assertEqual(self.posts(), [])
+
+    def test_chat_desligado_fica_no_detalhe(self):
+        self.wire.conversas[TERMINAL]["enabled"] = False
+        self.assertEqual(self.maestro.atualizar()["detalhe"],
+                         "O modo chat do terminal do Maestro está desligado. Sem ele eu só leio.")
+
+    def test_terminal_que_sumiu_pede_o_preparo(self):
+        # Desenho §7: se o terminal escolhido sumir, o Jarvis para e pede o preparo de novo.
+        frase = "O Maestri não acha mais o terminal do Maestro. Rode maestro-preparar e abra o Jarvis de novo."
+        del self.wire.conversas[TERMINAL]
+        self.assertEqual(self.maestro.atualizar(), {"estado": "sem_contato", "detalhe": frase})
+        self.assertEqual(self.enviar("oi"), {"resultado": "recusado", "motivo": frase})
+        self.assertEqual(self.posts(), [])
+
+    def test_terminal_que_some_no_post_e_recusado_com_o_pedido_de_preparo(self):
+        self.wire.recusas = {"/prompt": (404, "terminalNotFound", "Terminal not found")}
+        resultado = self.enviar("oi")
+        self.assertEqual(resultado["resultado"], "recusado")
+        self.assertIn("maestro-preparar", resultado["motivo"])
+
     def test_atualizar_com_erro_vira_sem_contato(self):
         self.wire.recusas = {"/chat": (401, "unauthorized", "no")}
         self.assertEqual(self.maestro.atualizar(), {

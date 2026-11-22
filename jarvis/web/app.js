@@ -53,7 +53,9 @@ function situacaoDaFerramenta(ok, resumo) {
 }
 
 // (estado, detalhe) do Maestro -> texto da faixa do cabeçalho. Estado que a página
-// não conhece cai em "sem contato": é o que não promete nada.
+// não conhece cai em "sem contato": é o que não promete nada. Nos estados conhecidos,
+// um detalhe que não é o de sempre (modo chat desligado, estado que o Jarvis não
+// reconhece) vai junto: o dono vê o aviso sem precisar tentar um envio.
 function textoDaFaixaDoMaestro(estado, detalhe) {
   var textos = {
     livre: 'Maestro: livre',
@@ -61,10 +63,21 @@ function textoDaFaixaDoMaestro(estado, detalhe) {
     precisa: 'Maestro: precisa do senhor. Abra o Maestri.',
     parado: 'Maestro: parado.'
   };
-  if (typeof estado === 'string' && Object.prototype.hasOwnProperty.call(textos, estado)) {
-    return textos[estado];
-  }
+  // Os detalhes de sempre de cada estado: os mesmos de _DETALHE_DO_ESTADO em jarvis/maestro/servico.py.
+  var padroes = {
+    livre: 'O Maestro está livre.',
+    trabalhando: 'O Maestro está trabalhando.',
+    precisa: 'O Maestro espera uma resposta sua no Maestri.',
+    parado: 'O terminal do Maestro está parado.'
+  };
   var resto = typeof detalhe === 'string' ? detalhe.trim() : '';
+  if (typeof estado === 'string' && Object.prototype.hasOwnProperty.call(textos, estado)) {
+    var base = textos[estado];
+    if (!resto || resto === padroes[estado]) {
+      return base;
+    }
+    return (base.charAt(base.length - 1) === '.' ? base : base + '.') + ' ' + resto;
+  }
   return resto ? 'Maestro: sem contato. ' + resto : 'Maestro: sem contato.';
 }
 

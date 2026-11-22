@@ -25,7 +25,7 @@ from jarvis.auditoria import FalhaAuditoria
 from jarvis.maestro import crivo
 from jarvis.maestro.ajuste import Ajuste
 from jarvis.maestro.crivo import LIMITE_DIRETO, LIMITE_MODELO, MARCA_MODELO, Recusa
-from jarvis.maestro.leitura import classificar
+from jarvis.maestro.leitura import classificar, situacao_conhecida
 from jarvis.maestro.tipos import ErroWire, Fala, Retrato
 from jarvis.maestro.wire import Ponte
 
@@ -33,6 +33,7 @@ NAO_PREPARADO = "O Maestro não está preparado neste Jarvis."
 _AINDA_NAO_OLHEI = "Ainda não consegui olhar o Maestro."
 _NAO_SEI = "Não sei se a mensagem chegou. Não mande de novo antes de olhar a conversa."
 _CHAT_DESLIGADO = "O modo chat do terminal do Maestro está desligado. Sem ele eu só leio."
+_NAO_RECONHECO = "Não reconheço o estado que o Maestri mostra; por segurança não envio."
 _ANTERIOR_NAO_APARECEU = ("A mensagem anterior não apareceu na conversa. Olhe no Maestri; se ela não chegou, "
                           "mande de novo.")
 
@@ -52,6 +53,7 @@ _FRASE_DO_ERRO = {
     "chave_trocada": "A chave de segurança do Maestri mudou. Parei.",
     "protocolo": "O Maestri mudou de versão e eu não sei mais falar com ele.",
     "sem_contato": "O Maestri não atende. Ele está aberto?",
+    "nao_achado": "O Maestri não acha mais o terminal do Maestro. Rode maestro-preparar e abra o Jarvis de novo.",
 }
 
 _CORTE_DA_FALA = 1500
@@ -212,7 +214,12 @@ class Maestro:
 
     def _absorver(self, retrato: Retrato) -> None:
         estado = classificar(retrato)
-        detalhe = _DETALHE_DO_ESTADO[estado] if retrato.chat_ligado is True else _CHAT_DESLIGADO
+        if retrato.chat_ligado is not True:
+            detalhe = _CHAT_DESLIGADO
+        elif not situacao_conhecida(retrato):
+            detalhe = _NAO_RECONHECO
+        else:
+            detalhe = _DETALHE_DO_ESTADO[estado]
         with self._trava:
             self._falas = retrato.falas
             if not self._primeira_feita:
@@ -349,6 +356,8 @@ class Maestro:
         if retrato.chat_ligado is not True:
             return self._fim(envio, "recusado", _CHAT_DESLIGADO)
         situacao = classificar(retrato)
+        if not situacao_conhecida(retrato):
+            return self._fim(envio, "recusado", _NAO_RECONHECO)
         if situacao != "livre":
             return self._fim(envio, "recusado", _RECUSA_DO_ESTADO.get(situacao, _RECUSA_DO_ESTADO["precisa"]))
         ids_antes = frozenset(f.id for f in retrato.falas)

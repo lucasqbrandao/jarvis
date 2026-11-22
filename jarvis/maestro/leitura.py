@@ -114,6 +114,12 @@ def classificar(retrato: Retrato) -> str:
     return "precisa"  # na dúvida não se envia
 
 
+def situacao_conhecida(retrato: Retrato) -> bool:
+    """Falso quando `classificar` caiu no "precisa" de reserva, por não reconhecer o `status`."""
+    situacao = retrato.situacao
+    return situacao in ("idle", "working", "needsAttention", "interrupted") or situacao.startswith("unavailable")
+
+
 def ler_erro(status: int, corpo: bytes) -> ErroWire:
     codigo_wire = ""
     mensagem_wire = ""
